@@ -63,6 +63,8 @@ and reply modes; (d) agentic loop, with research mode on the card.
       next.
 - **Gate:** the owner says go before the next phase starts.
 
+Progress: (a) built, tested and reported (2026-12-14); waiting for the owner's go before (b).
+
 ### Step 5: finish
 - [ ] Final measurements against the Step 3 baseline.
 - [ ] Mark the status at the top of this file "done", with the date.
