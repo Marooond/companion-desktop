@@ -30,7 +30,7 @@
       });
       setTimeout(function () {
         if (pending[id]) { delete pending[id]; reject({ message: "The assistant didn't answer. Is it still running?" }); }
-      }, method === 'voice_preview' ? 180000 : method === 'wake_listen' ? 60000 : 15000);
+      }, method === 'accents_install' ? 4 * 3600000 : method === 'voice_preview' ? 180000 : method === 'wake_listen' ? 60000 : 15000);
     });
   }
 
@@ -462,7 +462,8 @@
   function preview(voiceId, statusEl, btn) {
     btn.disabled = true;
     var v = snap.meta.voices.find(function (x) { return x.id === voiceId; });
-    setStatus(statusEl, v && !v.installed ? 'Downloading the voice (about 63 MB)…' : 'Playing…', '');
+    setStatus(statusEl, v && !v.installed ? 'Downloading the voice (about ' + v.size_mb + ' MB)…'
+      : v && v.engine === 'chatterbox' ? 'Getting the voice ready…' : 'Playing…', '');
     return rpc('voice_preview', { voice: voiceId, speed: val('voice.speed') || 1, pitch: val('voice.pitch') || 0,
                                    volume: val('voice.volume') == null ? 1 : val('voice.volume') })
       .then(function () {
@@ -472,33 +473,99 @@
       .then(function () { btn.disabled = false; });
   }
 
+  // what the Scottish and Irish group says: why it can't be used, an install button, or a remove button
+  function accentHint(list) {
+    var any = list[0], installed = list.some(function (v) { return v.installed; });
+    var wrap = h('div', { class: 'group-hint' });
+    if (installed) {
+      var rm = h('button', { class: 'btn ghost danger', type: 'button', text: 'Remove (frees about 9 GB)' });
+      rm.onclick = function () {
+        rm.disabled = true;
+        rpc('accents_remove').then(function (r) {
+          snap.meta.voices = r.voices; if (r.settings) snap.settings = r.settings;
+          toast('Removed the Scottish and Irish voices.'); render(current, true);
+        }).catch(function (err) { toast(err.message, true); rm.disabled = false; });
+      };
+      wrap.appendChild(h('p', { text: 'Made on your graphics card from recordings of real Scottish and Irish speakers. ' +
+        'Replies take about two seconds longer to start than with the other voices. There’s no Irish woman’s voice: the open recordings these come from have none.' }));
+      wrap.appendChild(h('div', { class: 'ctl' }, rm));
+      return wrap;
+    }
+    if (!any.available) {
+      wrap.appendChild(h('p', { text: any.why }));
+      return wrap;
+    }
+    var st = h('span', { class: 'status' });
+    var go = h('button', { class: 'btn primary', type: 'button', text: 'Install' });
+    wrap.appendChild(h('p', { text: 'Isla and Callum (Scottish) and Cian (Irish) sound very human, and run on your NVIDIA graphics card. ' +
+      any.why + ' Replies take about two seconds longer to start. It downloads in the background; you can keep using the assistant.' }));
+    wrap.appendChild(h('div', { class: 'ctl' }, go, st));
+    go.onclick = function () {
+      go.disabled = true;
+      setStatus(st, 'Starting…', '');
+      on('accents_progress', function (ev) { setStatus(st, ev.text, ''); });
+      rpc('accents_install').then(function (r) {
+        snap.meta.voices = r.voices;
+        toast('The Scottish and Irish voices are ready.'); render(current, true);
+      }).catch(function (err) { setStatus(st, err.message, 'bad'); go.disabled = false; });
+    };
+    return wrap;
+  }
+
+  // the Voice screen's groups, in order: [engine, heading, hint]
+  var VOICE_GROUPS = [
+    ['kokoro', 'Natural voices', 'The most human-sounding. One download of about 350 MB covers all eight.'],
+    ['chatterbox', 'Scottish and Irish', ''],
+    ['piper', 'Lighter voices', 'Smaller and quicker to load, but more robotic.']
+  ];
+
   SCREENS.voice = function (page) {
     var status = h('span', { class: 'status' });
-    var grid = h('div', { class: 'voices', role: 'radiogroup' });
-    snap.meta.voices.forEach(function (v) {
+    var grids = [];
+    on('voice_download', function (ev) {
+      if (ev.state === 'warming') setStatus(status, 'Warming up the voice (about half a minute the first time)…', '');
+    });
+    function voiceItem(v, grid) {
+      var usable = v.engine !== 'chatterbox' || v.installed;
       var play = h('button', { class: 'play', type: 'button', title: 'Hear ' + v.name, 'aria-label': 'Hear ' + v.name }, icon('play'));
-      var item = h('div', { class: 'voice', role: 'radio', tabindex: '0', 'aria-checked': String(val('voice.tts_voice') === v.id) },
-        h('div', { class: 'who' }, h('b', { text: v.name }), h('span', { text: v.accent + ' · ' + v.tone + (v.installed ? '' : ' · 63 MB') })), play);
+      var sub = v.accent + ' · ' + v.tone + (!v.installed && v.engine !== 'chatterbox' ? ' · ' + v.size_mb + ' MB' : '');
+      var item = h('div', { class: 'voice', role: 'radio', tabindex: usable ? '0' : '-1', 'aria-disabled': String(!usable),
+                            'aria-checked': String(val('voice.tts_voice') === v.id) },
+        h('div', { class: 'who' }, h('b', { text: v.name }), h('span', { text: sub })), usable ? play : null);
       play.onclick = function (e) { e.stopPropagation(); play.classList.add('busy'); preview(v.id, status, play).then(function () { play.classList.remove('busy'); render(current, true); }); };
       function choose() {
-        if (val('voice.tts_voice') === v.id) return;
-        grid.querySelectorAll('.voice').forEach(function (x) { x.setAttribute('aria-checked', String(x === item)); });
+        if (!usable || val('voice.tts_voice') === v.id) return;
+        grids.forEach(function (g) { g.querySelectorAll('.voice').forEach(function (x) { x.setAttribute('aria-checked', String(x === item)); }); });
         save({ 'voice.tts_voice': v.id });
-        if (!v.installed) { play.classList.add('busy'); preview(v.id, status, play).then(function () { play.classList.remove('busy'); }); }
+        if (!v.installed || v.engine === 'chatterbox') { play.classList.add('busy'); preview(v.id, status, play).then(function () { play.classList.remove('busy'); }); }
       }
       item.onclick = choose;
       item.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } };
       grid.appendChild(item);
+    }
+    var body = h('div', { class: 'row stack' });
+    VOICE_GROUPS.forEach(function (g) {
+      var list = snap.meta.voices.filter(function (v) { return v.engine === g[0]; });
+      if (!list.length) return;
+      var grid = h('div', { class: 'voices', role: 'radiogroup', 'aria-label': g[1] });
+      grids.push(grid);
+      list.forEach(function (v) { voiceItem(v, grid); });
+      var hint = g[0] === 'chatterbox' ? accentHint(list) : h('p', { class: 'group-hint', text: g[2] });
+      body.appendChild(h('div', { class: 'voice-group' }, h('h3', { text: g[1] }), hint, grid));
     });
+    body.appendChild(h('div', { class: 'ctl' }, status));
     var hear = h('button', { class: 'btn', type: 'button', text: 'Play' });
     hear.onclick = function () { preview(val('voice.tts_voice'), status, hear); };
     cleanups.push(function () { rpc('voice_stop').catch(function () {}); });
-    append(page, card('Voice', h('div', { class: 'row stack' }, grid, h('div', { class: 'ctl' }, status))));
+    append(page, card('Voice', body));
     append(page, card('How it sounds',
       row('Speed', null, slider('voice.speed', 0.6, 1.6, 0.05, function (v) { return v.toFixed(2) + '×'; })),
       row('Pitch', null, slider('voice.pitch', -4, 4, 1, function (v) { return (v > 0 ? '+' : '') + v; })),
       row('Volume', null, slider('voice.volume', 0, 1, 0.05, function (v) { return Math.round(v * 100) + '%'; })),
       row('Hear it', 'With the speed, pitch and volume above.', h('div', { class: 'ctl' }, hear))));
+    if (String(val('voice.tts_voice')).indexOf('cbx:') === 0) {
+      append(page, note('Speed and pitch don’t change the Scottish and Irish voices; volume does.'));
+    }
     append(page, card('When to speak',
       row('Speak replies', 'Answers out loud when you talked to it.', toggle('voice.speak_replies')),
       row('Also when I type', 'Speaks replies to typed commands too.', toggle('voice.always_speak')),
