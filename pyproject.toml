@@ -25,9 +25,11 @@ dependencies = [
     "sounddevice>=0.5.6",
     "numpy>=2.5.5",
     "faster-whisper>=1.2.1",
-    "webrtcvad-wheels>=2.0.14.post1",
     "piper-tts>=1.9.1",
     "openwakeword>=0.6",
+    # onnxruntime 1.22+ spends ~8.7 s in its import on this kind of machine (1.21 takes 0.4 s); it is
+    # the runtime for both the Piper voice and the speech detector, so keep it capped until that is fixed.
+    "onnxruntime>=1.20,<1.22",
 ]
 
 [project.scripts]

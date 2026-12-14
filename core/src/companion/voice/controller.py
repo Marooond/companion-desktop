@@ -1,0 +1,229 @@
+"""Voice loop: hotkey / wake word -> listen -> transcribe -> (read back if unsure) -> run -> speak ->
+listen briefly for a follow-up. States: idle, listening, thinking, speaking."""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from typing import Callable
+
+from ..router import RouteResult
+from ..settings import app_data_dir
+from .audio import MicError, Recorder
+from .hotkey import GlobalHotkey, HotkeyError
+from .stt import Transcriber
+from .tts import Speaker
+
+# SPEC Part C §6 "just do it" tier: run even when speech recognition was unsure
+JUST_DO_IT = {
+    "open_app", "open_site", "play_youtube", "play_spotify", "play_default", "quick_search", "media",
+    "window_move", "window_snap", "window_state", "screenshot", "timer", "persona_simple", "undo", "dismiss",
+}
+# after these, the mic would hear the music/video, so no follow-up window
+NO_FOLLOW_UP = {"play_youtube", "play_spotify", "play_default", "system"}
+
+YES = re.compile(r"^(yes|yeah|yep|yup|sure|correct|right|that's right|do it|go ahead|ok|okay|please|affirmative)\b", re.I)
+NO = re.compile(r"^(no|nope|nah|cancel|stop|don't|do not|never ?mind|wrong|forget it)\b", re.I)
+
+
+def needs_readback(route: RouteResult, confidence: float, threshold: float) -> bool:
+    """SPEC Part C §8: unsure transcript + anything beyond 'just do it' -> read the key detail back first."""
+    if confidence >= threshold or not route.is_action:
+        return False
+    intents = [s["intent"] for s in route.slots.get("steps", [])] if route.intent == "sequence" else [route.intent]
+    if any(i == "media" for i in intents) and route.slots.get("action") in ("mute", "unmute"):
+        return False
+    return any(i not in JUST_DO_IT for i in intents)
+
+
+def follow_up_allowed(route: RouteResult | None) -> bool:
+    if route is None or not route.is_action:
+        return True
+    intents = [s["intent"] for s in route.slots.get("steps", [])] if route.intent == "sequence" else [route.intent]
+    if any(i in NO_FOLLOW_UP for i in intents):
+        return False
+    return not (route.intent == "media" and route.slots.get("action") in ("play", "next", "previous"))
+
+
+class VoiceController:
+    def __init__(self, companion, submit: Callable[[str, dict], None], *,
+                 on_state: Callable[[str], None] = lambda s: None,
+                 on_transcript: Callable[[str, float], None] = lambda t, c: None,
+                 on_level: Callable[[float], None] = lambda v: None,
+                 on_notice: Callable[[str], None] = lambda m: None):
+        self.c = companion
+        self.settings = companion.settings
+        self.submit = submit
+        self.on_state, self.on_transcript, self.on_level, self.on_notice = on_state, on_transcript, on_level, on_notice
+        models = app_data_dir() / "models"
+        self.stt = Transcriber(self.settings, models)
+        self.tts = Speaker(self.settings, models, on_level=on_level)
+        self.state = "idle"
+        self._cancel = threading.Event()
+        self._busy = threading.Lock()
+        self._pending: tuple[str, float] | None = None
+        self._last_route: RouteResult | None = None
+        self.hotkey: GlobalHotkey | None = None
+        self.wake = None
+
+    # ---------------------------------------------------------------- lifecycle
+    def start(self) -> None:
+        combo = self.settings.get("assistant.push_to_talk") or "Ctrl+Space"
+        try:
+            self.hotkey = GlobalHotkey(combo, lambda: self.trigger("hotkey"))
+            self.hotkey.start()
+        except HotkeyError as exc:
+            self.hotkey = None
+            self.on_notice(str(exc))
+        ww = self.settings.get("assistant.wake_word") or {}
+        if ww.get("enabled") and ww.get("model"):
+            from .wakeword import WakeWordListener
+            self.wake = WakeWordListener(ww["model"], lambda: self.trigger("wake"),
+                                         self.settings.get("voice.input_device"),
+                                         float(ww.get("threshold", 0.5)))
+            self.wake.start()
+        # the speech detector is small (~30 MB): warm it so the first press listens at once. The bigger
+        # models load when listening starts (hidden behind your speech) unless the mode keeps them loaded.
+        threading.Thread(target=Recorder.warm_up, name="vad-warmup", daemon=True).start()
+        if self.settings.get("performance.mode") == "max" or self.settings.get("performance.keep_stt_loaded"):
+            self.stt.preload_async(both=True)
+            self.tts.preload_async()
+
+    def stop(self) -> None:
+        self._cancel.set()
+        self.tts.stop()
+        if self.hotkey:
+            self.hotkey.stop()
+        if self.wake:
+            self.wake.stop()
+
+    @property
+    def hotkey_label(self) -> str:
+        return self.hotkey.combo if self.hotkey else ""
+
+    def _set(self, state: str) -> None:
+        self.state = state
+        self.on_state(state)
+
+    # ---------------------------------------------------------------- triggers
+    def trigger(self, source: str = "button") -> None:
+        """Hotkey, wake word or mic button. Interrupts speech; pressing again while listening cancels."""
+        if self.tts.speaking:
+            self.tts.stop()
+        if self.state == "listening":
+            self._cancel.set()
+            return
+        if self.state == "thinking":
+            return
+        self._start_listening(follow_up=False)
+
+    def _start_listening(self, follow_up: bool) -> None:
+        # a follow-up can be requested from inside the turn that is just finishing: give it a moment
+        if not self._busy.acquire(timeout=2.0 if follow_up else 0):
+            return
+
+        def run():
+            try:
+                self._listen(follow_up)
+            except MicError as exc:
+                self._set("idle")
+                self.on_notice(f"{exc}. Check the microphone in Windows sound settings.")
+            except Exception as exc:
+                self._set("idle")
+                self.on_notice(f"Voice error: {exc!r}")
+            finally:
+                if self.wake:
+                    self.wake.resume()
+                self._busy.release()
+        threading.Thread(target=run, name="listen", daemon=True).start()
+
+    # ---------------------------------------------------------------- one turn
+    def _listen(self, follow_up: bool) -> None:
+        self._cancel.clear()
+        if self.wake:
+            self.wake.pause()
+        self.stt.preload_async(both=True)   # loads while you talk; a no-op once loaded
+        self.tts.preload_async()
+        self._set("listening")
+        rec = Recorder(self.settings.get("voice.input_device"), self.on_level)
+        audio = rec.record_utterance(
+            start_timeout=float(self.settings.get("voice.follow_up_s") or 4) if follow_up else 7.0,
+            end_silence=float(self.settings.get("voice.end_silence_ms") or 800) / 1000,
+            cancel=self._cancel)
+        if audio is None:
+            self._set("idle")
+            if self._pending and follow_up:
+                self._pending = None
+                self.on_notice("No answer, so I didn't do it.")
+            elif not follow_up and not self._cancel.is_set():
+                self.on_notice("I didn't hear anything.")
+            return
+
+        self._set("thinking")
+        tr = self.stt.transcribe(audio)
+        min_conf = float(self.settings.get("voice.stt_min_confidence") or 0.35)
+        if not tr.text or tr.confidence < min_conf:
+            if follow_up and not self._pending:
+                self._set("idle")      # background noise during the follow-up window: ignore quietly
+                return
+            self.on_transcript(tr.text or "…", tr.confidence)
+            self.say("Sorry, I didn't catch that.", follow_up=True)
+            return
+        self.on_transcript(tr.text, tr.confidence)
+
+        if self._pending:
+            text, _conf = self._pending
+            self._pending = None
+            if YES.match(tr.text.strip()):
+                self.submit(text, {"input_mode": "voice", "stt_confidence": 1.0, "confirmed": True})
+                return
+            if NO.match(tr.text.strip()):
+                self.say("Okay, I won't.")
+                return
+            # anything else is a fresh command
+
+        route = self.c.route(tr.text)
+        threshold = float(self.settings.get("voice.stt_threshold") or 0.6)
+        if needs_readback(route, tr.confidence, threshold):
+            self._pending = (tr.text, tr.confidence)
+            self.say(f"Did you say: {tr.text.rstrip('.?!')}?", follow_up=True)
+            return
+        self.submit(tr.text, {"input_mode": "voice", "stt_confidence": tr.confidence})
+
+    # ---------------------------------------------------------------- replies
+    def on_outcome(self, route: RouteResult, outcome, meta: dict) -> None:
+        """Called once a command finished. Speaks for voice input (or always, if the user asked)."""
+        self._last_route = route
+        voice = meta.get("input_mode") == "voice"
+        speak = self.settings.get("voice.speak_replies", True) and (voice or self.settings.get("voice.always_speak"))
+        if not speak:
+            if voice:
+                self._set("idle")
+            return
+        self.say(outcome.message, follow_up=voice and follow_up_allowed(route))
+
+    def say(self, text: str, follow_up: bool = False) -> None:
+        self.tts.speak(text)
+        self._set("speaking")
+
+        def after():
+            self.tts.wait(60)
+            if self.state != "speaking":       # interrupted: a new turn has already started
+                return
+            if follow_up and float(self.settings.get("voice.follow_up_s") or 4) > 0 and not self._media_playing():
+                time.sleep(0.25)               # let the speaker's echo die away
+                self._set("idle")
+                self._start_listening(follow_up=True)
+            else:
+                self._set("idle")
+        threading.Thread(target=after, name="after-speech", daemon=True).start()
+
+    @staticmethod
+    def _media_playing() -> bool:
+        try:
+            from ..platform.windows import init_thread, media
+            init_thread()
+            return media.current().status == "playing"
+        except Exception:
+            return False

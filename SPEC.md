@@ -41,7 +41,7 @@ This file has eight parts:
 ```
 
 **Conversation flow**
-After a spoken reply the mic stays open for a short follow-up window (no hotkey or wake word needed), so a back-and-forth feels like talking to a person. Speaking or pressing the hotkey interrupts the assistant mid-sentence. A rolling summary of the last few turns travels with every request to Claude, so follow-ups like "no, the other one" or "what about tomorrow?" are understood.
+After a spoken reply the mic stays open for a short follow-up window (no hotkey or wake word needed), so a back-and-forth feels like talking to a person. Pressing the hotkey (or saying the wake word) interrupts the assistant mid-sentence. Interrupting just by talking needs echo cancellation, so it comes later. A rolling summary of the last few turns travels with every request to Claude, so follow-ups like "no, the other one" or "what about tomorrow?" are understood.
 
 **Token-saving principles**
 1. Most everyday commands never reach Claude.
