@@ -32,6 +32,8 @@ Say these (press **Ctrl+Space** from any app) or type them (press **Alt+Shift+Sp
 | `put vs code on the left screen and chrome on the right one` | "it" and borrowed verbs work across steps. |
 | `open notepad and chrome side by side`, `open teams on my laptop screen and maximise it` | Opening and arranging together. |
 | `open discord and minimise everything else`, `open terminal, type git status and press enter` | Typed text keeps its capitals, commas and "and"s. |
+| `click the second row third one`, `click the cheapest one`, `click the red one`, `no, the one before it` | Clicks things on the screen by where they are or what they are (see Pointing below). A ring shows what it's about to click. |
+| `click the third icon in the toolbar`, `right click the second file`, `show me the fourth one` | Toolbars, file lists and app lists too. "Show me" only highlights it. |
 | `fill in this form`, `fill this in with my details`, `autofill this` | Fills the form in your browser with the details saved in Settings → Personal details, then shows the Review card. Nothing is sent until you click Confirm. |
 
 If any part of a multi-step command isn't understood, nothing runs and it tells you which part. With
@@ -155,6 +157,29 @@ flagged, and confidence comes down if one is needed. Settings → Research also 
 screenshots off. Esc or ✕ closes the card.
 
 Simple facts that don't change ("what's the capital of France") are answered without searching.
+
+### Pointing at things
+
+Say it the way you would to someone next to you: "click the second row third one", "the cheapest
+one", "the red one", "the last one in the top row", "right click the second file", "click the third
+icon in the toolbar". Then "no, the one before it" or "the one below it" moves on from there.
+
+- It reads the window through Windows' accessibility interface, works out the rows, columns,
+  toolbars and lists, and counts the way you would. Common phrasing runs on your PC without Claude;
+  Claude handles anything looser.
+- A ring flashes around the thing just before it's clicked, so you can see what it's about to
+  press. The ring never appears in screenshots.
+- On shopping pages it reads each tile's price, rating and number of reviews, so "cheapest", "best
+  rated" and "most reviews" work. Only what's on screen counts: scroll first to include more.
+- It checks before clicking. If the thing has moved, it clicks where it is now. If it's gone, or a
+  window or dialog is in the way, it says so instead of clicking.
+- Clicks that would buy, book, send, post, submit, delete or run a downloaded program are refused
+  for now. So are clicks in a page whose form Review card is open.
+- Apps that don't describe their contents to Windows (some games and custom-drawn apps) need
+  Claude: it looks at a screenshot with numbered boxes or a grid over it and picks from that.
+- It says "Clicked", not "done": it can't always tell whether the page reacted. The first look at a
+  browser page takes about half a second while the browser builds its description. Chrome's stacked
+  toolbars count as one row. Firefox isn't tested yet.
 
 ## Install and run
 
