@@ -42,6 +42,16 @@ fn orb_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("orb")
 }
 
+/// Keep Windows from painting a title bar behind a borderless window's transparent pixels (it shows
+/// as a white arc through the orb's round click area). tao puts the caption style back on show,
+/// so this runs after every show, region change, focus change and resize; it does nothing when the
+/// style is already bare.
+fn bare(w: &WebviewWindow) {
+    if let Ok(h) = w.hwnd() {
+        overlay::win::strip_caption(h);
+    }
+}
+
 fn shell_event(app: &AppHandle, v: Value) {
     let _ = app.emit("shell", v);
 }
@@ -50,6 +60,9 @@ fn refresh_visibility(app: &AppHandle) {
     let (Some(w), shell) = (orb_window(app), app.state::<Shell>()) else { return };
     let hide = shell.hidden_by_user.load(Ordering::SeqCst) || shell.hidden_for_fullscreen.load(Ordering::SeqCst);
     let _ = if hide { w.hide() } else { w.show() };
+    if !hide {
+        bare(&w);
+    }
     shell_event(app, json!({"ev": "visible", "visible": !hide}));
 }
 
@@ -108,6 +121,7 @@ fn place(window: WebviewWindow, shell: State<Shell>, position: String, free: Opt
 #[tauri::command]
 fn set_hit_region(window: WebviewWindow, shapes: Vec<HitShape>) -> Result<(), String> {
     let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    overlay::win::strip_caption(hwnd);
     overlay::win::set_hit_region(hwnd, &shapes, window.scale_factor().map_err(|e| e.to_string())?);
     Ok(())
 }
@@ -633,10 +647,19 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             if let Some(w) = orb_window(&handle) {
-                let h = handle.clone();
+                bare(&w);
+                let (h, me) = (handle.clone(), w.clone());
+                w.on_window_event(move |event| match event {
+                    WindowEvent::Moved(pos) => on_moved(&h, *pos),
+                    WindowEvent::Focused(_) | WindowEvent::Resized(_) => bare(&me),
+                    _ => {}
+                });
+            }
+            if let Some(w) = handle.get_webview_window("launcher") {
+                let me = w.clone();
                 w.on_window_event(move |event| {
-                    if let WindowEvent::Moved(pos) = event {
-                        on_moved(&h, *pos);
+                    if let WindowEvent::Focused(_) | WindowEvent::Resized(_) = event {
+                        bare(&me);
                     }
                 });
             }
