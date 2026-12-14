@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, EventTarget};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_RESTARTS: usize = 3; // within RESTART_WINDOW, then give up and say so
@@ -100,7 +100,18 @@ impl Core {
                         let Ok(line) = line else { break };
                         match serde_json::from_str::<Value>(&line) {
                             Ok(v) => {
-                                let _ = app.emit("core", v);
+                                if v["ev"] == "ready" && v["setup_needed"] == true {
+                                    crate::first_run(&app);
+                                }
+                                // addressed to one window (Settings' replies, the vault): only that window hears it
+                                match v.get("to").and_then(|t| t.as_str()) {
+                                    Some(label) => {
+                                        let _ = app.emit_to(EventTarget::webview_window(label), "core", &v);
+                                    }
+                                    None => {
+                                        let _ = app.emit("core", v);
+                                    }
+                                }
                             }
                             Err(_) => eprintln!("core sent a non-JSON line: {line}"),
                         }

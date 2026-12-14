@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri_plugin_autostart::ManagerExt;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewWindow, WindowEvent};
+use tauri::window::Color;
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewUrl, WebviewWindow,
+            WebviewWindowBuilder, WindowEvent};
 
 const MARGIN_CSS: f64 = 20.0; // gap between the orb and the screen edge
 
@@ -32,6 +34,8 @@ struct Shell {
     hidden_by_user: AtomicBool,
     hidden_for_fullscreen: AtomicBool,
     move_generation: AtomicU64,
+    wizard_opened: AtomicBool,
+    follow_cursor: AtomicBool,
 }
 
 fn orb_window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -51,16 +55,23 @@ fn refresh_visibility(app: &AppHandle) {
 
 // ---------------------------------------------------------------------------- commands
 
+/// Every message says which window sent it. The page can't choose this: it's the window's own
+/// label, set here. The core trusts only "settings" with Settings' requests (locked settings).
 #[tauri::command]
-fn core_send(msg: Value, shell: State<Shell>) -> Result<(), String> {
+fn core_send(window: WebviewWindow, mut msg: Value, shell: State<Shell>) -> Result<(), String> {
+    let Some(obj) = msg.as_object_mut() else { return Err("expected an object".into()) };
+    obj.insert("from".into(), Value::String(window.label().to_string()));
     shell.core.send(&msg)
 }
 
 /// Put the window in place. `position` is a corner name or "free" (then `free` is the orb
 /// centre in physical pixels). Sizes are CSS pixels. Returns the corner the orb sits in.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn place(window: WebviewWindow, shell: State<Shell>, position: String, free: Option<(i32, i32)>,
-         slot: f64, width: f64, height: f64) -> Result<Corner, String> {
+         slot: f64, width: f64, height: f64, follow: Option<bool>) -> Result<Corner, String> {
+    let follow = follow.unwrap_or(false) && position != "free";
+    shell.follow_cursor.store(follow, Ordering::SeqCst);
     let monitors = window.available_monitors().map_err(|e| e.to_string())?;
     let primary = window.primary_monitor().map_err(|e| e.to_string())?.or_else(|| monitors.first().cloned());
     let primary = primary.ok_or("no monitor")?;
@@ -73,7 +84,12 @@ fn place(window: WebviewWindow, shell: State<Shell>, position: String, free: Opt
             let m = monitors.iter().find(|m| to_rect(m).contains(x, y)).unwrap_or(&primary);
             (m.clone(), Anchor::Free(x, y))
         }
-        (name, _) => (primary.clone(), Anchor::Corner(Corner::parse(name).unwrap_or(Corner::BottomRight))),
+        (name, _) => {
+            // in a corner of the main screen, or of whichever screen the cursor is on
+            let m = if follow { cursor_monitor(window.app_handle(), &monitors).unwrap_or(primary.clone()) }
+                    else { primary.clone() };
+            (m, Anchor::Corner(Corner::parse(name).unwrap_or(Corner::BottomRight)))
+        }
     };
     let scale = monitor.scale_factor();
     let px = |css: f64| (css * scale).round() as i32;
@@ -94,6 +110,134 @@ fn set_hit_region(window: WebviewWindow, shapes: Vec<HitShape>) -> Result<(), St
     let hwnd = window.hwnd().map_err(|e| e.to_string())?;
     overlay::win::set_hit_region(hwnd, &shapes, window.scale_factor().map_err(|e| e.to_string())?);
     Ok(())
+}
+
+fn cursor_monitor(app: &AppHandle, monitors: &[tauri::Monitor]) -> Option<tauri::Monitor> {
+    let c = app.cursor_position().ok()?;
+    monitors.iter().find(|m| {
+        let (p, s) = (m.position(), m.size());
+        c.x >= p.x as f64 && c.x < (p.x + s.width as i32) as f64 && c.y >= p.y as f64 && c.y < (p.y + s.height as i32) as f64
+    }).cloned()
+}
+
+// ---------------------------------------------------------------------------- settings window
+
+const SETTINGS_W: f64 = 1040.0;
+const SETTINGS_H: f64 = 720.0;
+
+/// Open Settings (or bring it forward). `wizard` opens it as the first-run setup.
+fn open_settings(app: &AppHandle, wizard: bool) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let url = if wizard { "settings.html?wizard=1" } else { "settings.html" };
+    let w = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(url.into()))
+        .title("Companion Settings")
+        .inner_size(SETTINGS_W, SETTINGS_H)
+        .min_inner_size(860.0, 600.0)
+        .center()
+        .resizable(true)
+        .background_color(Color(16, 19, 26, 255)) // no white flash before the page draws
+        .focused(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let core = Arc::clone(&app.state::<Shell>().core);
+    w.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            // let go of the mic meter, previews and anything else Settings had running
+            let _ = core.send(&json!({"cmd": "settings_closed", "from": "settings"}));
+        }
+    });
+    let _ = w.set_focus();
+    Ok(())
+}
+
+/// The core says setup hasn't been done: open the wizard, once per run.
+pub(crate) fn first_run(app: &AppHandle) {
+    if app.state::<Shell>().wizard_opened.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = open_settings(&h, true);
+    });
+}
+
+// Commands that build windows are async: building a webview inside a sync command deadlocks on
+// Windows (it runs on the main thread, which the new webview needs).
+#[tauri::command]
+async fn settings_open(app: AppHandle, wizard: Option<bool>) -> Result<(), String> {
+    open_settings(&app, wizard.unwrap_or(false))
+}
+
+/// Show each screen's number (as the assistant counts them: left to right) for a few seconds.
+#[tauri::command]
+async fn monitors_identify(app: AppHandle) -> Result<usize, String> {
+    let w = app.get_webview_window("settings").or_else(|| orb_window(&app)).ok_or("no window")?;
+    let mut monitors = w.available_monitors().map_err(|e| e.to_string())?;
+    monitors.sort_by_key(|m| (m.position().x, m.position().y));
+    let mut labels = Vec::new();
+    for (i, m) in monitors.iter().enumerate() {
+        let label = format!("ident-{}", i + 1);
+        if let Some(old) = app.get_webview_window(&label) {
+            let _ = old.close();
+        }
+        let scale = m.scale_factor();
+        let side = (240.0 * scale).round() as i32;
+        let (p, s) = (m.position(), m.size());
+        let url = format!("identify.html?n={}&primary={}", i + 1, w.primary_monitor().ok().flatten()
+            .is_some_and(|pm| pm.position() == m.position()));
+        let win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+            .title("Screen number")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .focusable(false)
+            .visible(false)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let _ = win.set_size(PhysicalSize::new(side as u32, side as u32));
+        let _ = win.set_position(PhysicalPosition::new(p.x + (s.width as i32 - side) / 2, p.y + (s.height as i32 - side) / 2));
+        let _ = win.show();
+        labels.push(label);
+    }
+    let h = app.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(2600));
+        let hh = h.clone();
+        let _ = h.run_on_main_thread(move || {
+            for l in labels {
+                if let Some(w) = hh.get_webview_window(&l) {
+                    let _ = w.close();
+                }
+            }
+        });
+    });
+    Ok(monitors.len())
+}
+
+#[tauri::command]
+fn autostart_get(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn autostart_set(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let launcher = app.autolaunch();
+    let result = if enabled { launcher.enable() } else { launcher.disable() };
+    result.map_err(|e| format!("Couldn't change Start with Windows: {e}"))?;
+    let now = launcher.is_enabled().unwrap_or(false);
+    if let Some(item) = app.try_state::<CheckMenuItem<tauri::Wry>>() {
+        let _ = item.set_checked(now);
+    }
+    Ok(now)
 }
 
 // ---------------------------------------------------------------------------- the typing popup
@@ -198,13 +342,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let talk = MenuItem::with_id(app, "talk", "Talk", true, None::<&str>)?;
     let type_ = MenuItem::with_id(app, "type", "Type a command…", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Hide orb", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     // off until you tick it: starting with Windows is your call
     let on_boot = app.autolaunch().is_enabled().unwrap_or(false);
     let autostart = CheckMenuItem::with_id(app, "autostart", "Start with Windows", true, on_boot, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Companion", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&talk, &type_, &toggle, &sep, &autostart, &sep2, &quit])?;
+    let menu = Menu::with_items(app, &[&talk, &type_, &toggle, &sep, &settings, &autostart, &sep2, &quit])?;
     app.manage(toggle);
     app.manage(autostart);
     let mut tray = TrayIconBuilder::with_id("main")
@@ -215,6 +360,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "talk" => shell_event(app, json!({"ev": "menu", "id": "talk"})),
             "type" => {
                 let _ = show_launcher(app);
+            }
+            "settings" => {
+                let _ = open_settings(app, false);
             }
             "toggle" => {
                 let shell = app.state::<Shell>();
@@ -258,9 +406,25 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 fn watch_screen(app: AppHandle) {
     thread::spawn(move || {
         let mut last_work = overlay::win::primary_work_area();
+        let mut last_monitor: Option<(i32, i32)> = None;
         loop {
             thread::sleep(Duration::from_millis(1500));
             let shell = app.state::<Shell>();
+            if shell.follow_cursor.load(Ordering::SeqCst) {
+                // the orb follows you to the screen you're working on
+                let here = orb_window(&app)
+                    .and_then(|w| w.available_monitors().ok())
+                    .and_then(|ms| cursor_monitor(&app, &ms))
+                    .map(|m| (m.position().x, m.position().y));
+                if here.is_some() && here != last_monitor {
+                    if last_monitor.is_some() {
+                        shell_event(&app, json!({"ev": "displays_changed"}));
+                    }
+                    last_monitor = here;
+                }
+            } else {
+                last_monitor = None;
+            }
             let fs = overlay::win::fullscreen_app_running();
             if fs != shell.hidden_for_fullscreen.load(Ordering::SeqCst) {
                 shell.hidden_for_fullscreen.store(fs, Ordering::SeqCst);
@@ -367,9 +531,12 @@ fn main() {
             hidden_by_user: AtomicBool::new(false),
             hidden_for_fullscreen: AtomicBool::new(false),
             move_generation: AtomicU64::new(0),
+            wizard_opened: AtomicBool::new(false),
+            follow_cursor: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![core_send, place, set_hit_region, launcher_show, launcher_hide,
-                                                 launcher_toggle, set_hidden, quit])
+                                                 launcher_toggle, set_hidden, quit, settings_open,
+                                                 monitors_identify, autostart_get, autostart_set])
         .setup(move |app| {
             let handle = app.handle().clone();
             if let Some(w) = orb_window(&handle) {

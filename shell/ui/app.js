@@ -69,6 +69,7 @@
     root.setProperty('--font', '"' + mb.font + '", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif');
     document.body.dataset.theme = mb.theme;
     document.body.dataset.style = mb.style;
+    document.body.dataset.anchor = mb.anchor || 'beside-orb';
     $('orb-canvas').style.opacity = o.opacity;
     $('menu-speak').setAttribute('aria-checked', String(!!settings.voice.speak_replies));
     $('kbd-talk').textContent = settings.assistant.push_to_talk || '';
@@ -94,6 +95,7 @@
     else renderer.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     var moved = first || !prevOrb || prevOrb.position !== o.position || prevOrb.size_px !== o.size_px ||
+      prevOrb.follow_cursor_monitor !== o.follow_cursor_monitor ||
       String(prevOrb.free_position) !== String(o.free_position);
     if (moved) place();
     render(true);
@@ -104,7 +106,8 @@
     var free = o.position === 'free' && Array.isArray(o.free_position) ? o.free_position : null;
     return invoke('place', {
       position: free ? 'free' : o.position, free: free, slot: slotSize(),
-      width: settings.message_box.max_width + GAP + slotSize(), height: WIN_HEIGHT
+      width: settings.message_box.max_width + GAP + slotSize(), height: WIN_HEIGHT,
+      follow: !!o.follow_cursor_monitor
     }).then(function (corner) {
       document.body.dataset.corner = corner;
       updateRegion();
@@ -262,6 +265,7 @@
     else if (act === 'undo') send({ cmd: 'undo' });
     else if (act === 'speak') send({ cmd: 'set', changes: { 'voice.speak_replies': !settings.voice.speak_replies } });
     else if (act === 'corner') send({ cmd: 'set', changes: { 'orb.position': 'bottom-right' } });
+    else if (act === 'settings') invoke('settings_open', { wizard: false });
     else if (act === 'hide') invoke('set_hidden', { hidden: true });
     else if (act === 'quit') invoke('quit');
     render(false);
@@ -293,7 +297,11 @@
         return;
       default: apply(ev);
     }
-  }).then(function () { send({ cmd: 'sync' }); });   // the core may have started before this page
+  }).then(function () {
+    // the core may have started before this page. If it hasn't yet, its "ready" will come anyway,
+    // so a failed sync says nothing (no "restarting" notice on a normal start).
+    invoke('core_send', { msg: { cmd: 'sync' } }).catch(function () {});
+  });
 
   listen('shell', function (e) {
     var ev = e.payload || {};

@@ -175,7 +175,7 @@
       case 'ready': applySettings(ev.settings || {}); apply(ev); return;
       default: apply(ev);
     }
-  }).then(function () { send({ cmd: 'sync' }); });   // the core may have started before this page
+  }).then(function () { invoke('core_send', { msg: { cmd: 'sync' } }).catch(function () {}); });   // as in app.js: "ready" comes anyway
 
   listen('shell', function (e) {
     var ev = e.payload || {};

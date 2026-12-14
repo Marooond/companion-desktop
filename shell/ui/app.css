@@ -87,6 +87,13 @@ body[data-corner$="left"]   .box { left: calc(var(--slot) + var(--gap) - 6px); }
 body[data-corner^="bottom"] .box { bottom: calc((var(--slot) - var(--orb)) / 2); transform-origin: bottom; }
 body[data-corner^="top"]    .box { top: calc((var(--slot) - var(--orb)) / 2); transform-origin: top; }
 
+/* "above the orb": stacked over it (under it in a top corner), lined up with its outer edge */
+body[data-anchor="above-orb"] .box { max-height: calc(100% - var(--slot) - var(--gap) - 8px); }
+body[data-anchor="above-orb"][data-corner$="right"]  .box { right: 6px; }
+body[data-anchor="above-orb"][data-corner$="left"]   .box { left: 6px; }
+body[data-anchor="above-orb"][data-corner^="bottom"] .box { bottom: calc(var(--slot) + var(--gap)); }
+body[data-anchor="above-orb"][data-corner^="top"]    .box { top: calc(var(--slot) + var(--gap)); }
+
 body[data-style="solid"] .box { background: var(--panel); backdrop-filter: none; }
 body[data-style="solid"]   { --panel: #101520; }
 body[data-style="minimal"] .box { background: transparent; border-color: transparent; box-shadow: none;

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the orb page may do: listen for events, drag its window, call the shell's own commands.",
+  "description": "What the orb and the typing popup may do: listen for events, drag the orb, call the shell's own commands.",
   "windows": [
     "orb",
     "launcher"
