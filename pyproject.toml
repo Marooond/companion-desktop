@@ -22,6 +22,12 @@ dependencies = [
     "winrt-Windows.Foundation.Collections>=2.3; sys_platform == 'win32'",
     "winrt-Windows.Devices.Radios>=2.3; sys_platform == 'win32'",
     "winrt-Windows.Media.Control>=2.3; sys_platform == 'win32'",
+    "sounddevice>=0.5.6",
+    "numpy>=2.5.5",
+    "faster-whisper>=1.2.1",
+    "webrtcvad-wheels>=2.0.14.post1",
+    "piper-tts>=1.9.1",
+    "openwakeword>=0.6",
 ]
 
 [project.scripts]
@@ -33,6 +39,10 @@ dev = ["pytest>=8"]
 [build-system]
 requires = ["uv_build>=0.10,<0.11"]
 build-backend = "uv_build"
+
+[tool.uv]
+# Windows-only for now; resolving for Linux too forces an old openWakeWord (tflite-runtime has no py3.12 wheels)
+environments = ["sys_platform == 'win32'"]
 
 [tool.uv.build-backend]
 module-name = "companion"
