@@ -1,0 +1,97 @@
+"""Wires settings, router, platform and executor together, and runs all OS work on one worker thread."""
+
+from __future__ import annotations
+
+import queue
+import threading
+from typing import Callable
+
+from .executor import Executor, Outcome
+from .router import Catalog, RouteResult, Router
+from .router.catalog import AppEntry
+from .settings import Settings
+
+Listener = Callable[[str, object], None]
+
+
+class Companion:
+    def __init__(self, settings: Settings | None = None, platform=None):
+        self.settings = settings or Settings()
+        if platform is None:
+            from .platform.windows import WindowsPlatform
+            platform = WindowsPlatform(self.settings)
+        self.platform = platform
+        self.apps: list[AppEntry] = []
+        self.router = Router(Catalog(), threshold=float(self.settings.get("router.threshold", 0.85)))
+        self.executor = Executor(platform, self.settings, on_event=self._on_event)
+        self._listeners: list[Listener] = []
+        self.refresh_catalog()
+
+    # ---------------------------------------------------------------- setup
+    def load_apps(self) -> int:
+        self.apps = self.platform.refresh_apps()
+        self.refresh_catalog()
+        return len(self.apps)
+
+    def refresh_catalog(self) -> None:
+        s = self.settings
+        self.router.catalog = Catalog.from_apps(
+            self.apps,
+            layouts=set((s.get("layouts") or {}).keys()),
+            monitor_aliases=set((s.get("monitors.aliases") or {}).keys()),
+            user_aliases={**(s.get("router.site_aliases") or {}), **(s.get("router.app_aliases") or {})},
+        )
+
+    def subscribe(self, listener: Listener) -> None:
+        self._listeners.append(listener)
+
+    def _on_event(self, kind: str, data) -> None:
+        if kind == "settings":
+            self.refresh_catalog()
+        for fn in self._listeners:
+            fn(kind, data)
+
+    # ---------------------------------------------------------------- commands
+    def route(self, text: str) -> RouteResult:
+        return self.router.route(text)
+
+    def handle(self, text: str, dry_run: bool = False) -> tuple[RouteResult, Outcome | None]:
+        r = self.route(text)
+        if dry_run:
+            return r, None
+        return r, self.executor.handle(r)
+
+
+class Worker:
+    """Single background thread for every OS call (COM/UI Automation like one consistent thread)."""
+
+    def __init__(self, companion: Companion, on_result: Callable[[str, object], None]):
+        self.companion = companion
+        self.on_result = on_result
+        self._q: queue.Queue = queue.Queue()
+        self._thread = threading.Thread(target=self._run, name="companion-worker", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def submit(self, kind: str, payload=None) -> None:
+        self._q.put((kind, payload))
+
+    def _run(self) -> None:
+        try:
+            from .platform.windows import init_thread
+            init_thread()
+        except ImportError:
+            pass
+        while True:
+            kind, payload = self._q.get()
+            try:
+                if kind == "load_apps":
+                    self.on_result("apps_loaded", self.companion.load_apps())
+                elif kind == "command":
+                    text, dry = payload
+                    self.on_result("result", self.companion.handle(text, dry_run=dry))
+                elif kind == "stop":
+                    return
+            except Exception as exc:  # keep the worker alive whatever happens
+                self.on_result("error", repr(exc))

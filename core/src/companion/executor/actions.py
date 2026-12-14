@@ -386,7 +386,8 @@ class Actions:
         if "prompting" in results:
             return Outcome(NEEDS_ATTENTION, f"{label} is asking about unsaved changes. Over to you.", False)
         if any(r != "closed" for r in results):
-            return failed(f"{label} didn't close.")
+            # some apps ask inside their own window (no separate dialog), so assume it's waiting on you
+            return Outcome(NEEDS_ATTENTION, f"{label} is still open. It may be asking you something.", False)
 
         def reopen():
             if app and self.p.launch_app(app):
