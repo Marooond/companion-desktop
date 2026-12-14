@@ -291,7 +291,51 @@ class PlanTools:
             jpeg = grab(mon.rect)
         except Exception as exc:
             return StepResult(failed("I couldn't take a look at the screen.", repr(exc)))
+        from ..perception.marks import MAX_SIDE, scale_for
+        self.a.pointer.remember_view(mon.rect, scale_for(mon.rect, MAX_SIDE))     # points are read off it
         return StepResult(done("Looked at the screen.", verified=True), image_jpeg=jpeg)
+
+    # ------------------------------------------------------------------ pointing (what's on screen)
+    @staticmethod
+    def _target(args: dict):
+        target = args.get("target", args.get("id"))
+        if target is None:
+            raise BadArgs("needs 'target': an id like e12, or a selector such as {\"row\": 2, \"col\": 3}")
+        if not isinstance(target, (str, dict)):
+            raise BadArgs("'target' should be an id or a selector object")
+        return target
+
+    def t_screen_elements(self, args: dict) -> StepResult:
+        out, text = self.a.pointer.look(find=_str(args, "find", required=False) or "")
+        return StepResult(out, observation=text)
+
+    def t_screen_marks(self, args: dict) -> StepResult:
+        out, jpeg, text = self.a.pointer.marks_picture(zoom=_str(args, "zoom", required=False))
+        return StepResult(out, image_jpeg=jpeg, observation=text)
+
+    def t_ui_click_element(self, args: dict) -> Outcome:
+        button = _choice(args, "button", ("left", "right", "middle"), default="left")
+        return self.a.pointer.click(self._target(args), button, args.get("double") is True)
+
+    def t_ui_hover(self, args: dict) -> Outcome:
+        return self.a.pointer.hover(self._target(args))
+
+    def t_ui_scroll_element(self, args: dict) -> Outcome:
+        direction = _choice(args, "direction", ("up", "down", "left", "right"))
+        return self.a.pointer.scroll(self._target(args), direction, _int(args, "amount", 1, 20) or 3)
+
+    def t_ui_highlight(self, args: dict) -> Outcome:
+        return self.a.pointer.highlight(self._target(args))
+
+    def t_input_click_at(self, args: dict) -> Outcome:
+        button = _choice(args, "button", ("left", "right", "middle"), default="left")
+        return self.a.pointer.click_at({"x": args.get("x"), "y": args.get("y")}, button, args.get("double") is True)
+
+    def t_input_drag(self, args: dict) -> Outcome:
+        src, dst = args.get("from"), args.get("to")
+        if src is None or dst is None:
+            raise BadArgs("needs 'from' and 'to' (ids, selectors or {x, y} points)")
+        return self.a.pointer.drag(src, dst)
 
     # ------------------------------------------------------------------ web forms
     def t_browser_get_form(self, args: dict) -> StepResult:

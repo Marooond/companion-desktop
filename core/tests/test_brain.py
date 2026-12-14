@@ -607,3 +607,56 @@ def test_web_search_switched_off_for_the_org_is_explained(make, router):
     ex, _, _ = make([FakeStream("", error=err)])
     out = ask(ex, router, "how old is yone from league of legends")
     assert out.status == FAILED and "Console" in out.message
+
+
+# ---------------------------------------------------------------- pointing (Jarvis phase a)
+def _shop(plat):
+    from companion.executor.pointer import Pointer
+    from test_perception import TALL, product_grid
+    shop = plat.add_window("Results - Shop - Microsoft Edge", "C:\\Edge\\msedge.exe", "Edge", plat._monitors[1])
+    plat.active_window = lambda: shop
+    raw = product_grid()
+    for i, e in enumerate(raw):
+        e.ref = i
+    plat.screen = (raw, TALL)
+    Pointer.ring_ms = 0
+    return shop
+
+
+def test_claude_reads_the_screen_then_clicks_by_row_and_place(make, router, plat):
+    _shop(plat)
+    look = json.dumps(reply("", status="needs_observation", plan=[("screen.elements", {})]))
+    click = json.dumps(reply("Opening the third one.", plan=[("ui.click_element", {"target": {"row": 2, "col": 3}})]))
+    ex, client, _ = make([look, click])
+    out = ask(ex, router, "that pair looks good, the one second row third along, take me to it")
+    assert out.status == DONE
+    results = client.calls[1]["messages"][2]["content"][0]["text"]
+    assert "screen.elements → done" in results and "r2c3" in results and "£89.00" in results
+    kinds = [c[0] for c in plat.calls if c[0] in ("ring", "click_at")]
+    assert kinds == ["ring", "click_at"]
+    # the next request knows what was pointed at, so "no, the one before it" can work
+    ex2_text = ex._pointer_context()
+    assert "last_target" in ex2_text and "Headphones model 7" in ex2_text
+
+
+def test_a_click_that_would_buy_is_refused_even_if_claude_plans_it(make, router, plat):
+    shop = _shop(plat)
+    from test_perception import E, TALL
+    plat.screen = ([E("button", "Buy now", 900, 400, 200, 40)], TALL)
+    ex, client, _ = make([json.dumps(reply("Buying it.", plan=[("ui.click_element", {"target": {"text": "buy now"}})]))])
+    ask(ex, router, "just buy the thing on this page for me")
+    assert not [c for c in plat.calls if c[0] == "click_at"]
+    assert any("won't press it" in line for line in ex.recent)
+
+
+def test_pointing_tools_explain_bad_arguments(tools):
+    out = tools.run_tool("ui.click_element", {})
+    assert out.status == FAILED and "needs 'target'" in out.message
+    assert "from' and 'to'" in tools.run_tool("input.drag", {"from": "e1"}).message
+
+
+def test_looking_at_the_screen_lets_claude_click_a_spot_in_that_picture(tools, plat):
+    plat.capture_jpeg = lambda rect: b"\xff\xd8jpeg"
+    assert tools.run_tool("screen.look", {}).ok
+    view = tools.actions.pointer.view
+    assert view is not None and view.region == plat._monitors[1].rect

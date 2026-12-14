@@ -51,6 +51,7 @@ class BrainContext:
     on_speak: Callable[[str], None] = lambda text: None
     vault_keys: list[str] = field(default_factory=list)
     default_browser: str | None = None
+    pointer: str = ""                    # last_elements / last_target, while they still describe the screen
 
 
 class BrainError(Exception):
@@ -278,7 +279,7 @@ class ClaudeBrain:
         system = [{"type": "text", "text": system_prompt(s)},
                   {"type": "text", "text": tools_reference(), "cache_control": {"type": "ephemeral"}}]
         first = ctxmod.build(ctx.platform, s, request=route.text, meta=meta, last_actions=ctx.last_actions,
-                             vault_keys=ctx.vault_keys, default_browser=ctx.default_browser)
+                             vault_keys=ctx.vault_keys, default_browser=ctx.default_browser, pointer=ctx.pointer)
         model = s.get("brain.model") or "claude-haiku-5-5"
         stronger = s.get("brain.escalation_model") or "claude-sonnet-5-5"
         can_escalate = bool(s.get("brain.allow_escalation", True)) and stronger != model

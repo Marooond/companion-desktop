@@ -58,7 +58,7 @@ def monitors_block(platform, settings) -> list[str]:
 
 
 def build(platform, settings, *, request: str, meta: dict, last_actions: list[str],
-          vault_keys: list[str], default_browser: str | None = None) -> str:
+          vault_keys: list[str], default_browser: str | None = None, pointer: str = "") -> str:
     """The user message for one request: live context, then what the user said."""
     now = time.strftime("%A %d %B %Y, %H:%M")
     focused = _safe(platform.active_window)
@@ -80,6 +80,8 @@ def build(platform, settings, *, request: str, meta: dict, last_actions: list[st
     ctx.append("last_actions: " + ("; ".join(last_actions[-5:]) if last_actions else "none"))
     if clipboard.strip():
         ctx.append(f"clipboard_preview: {_clip(redact(clipboard), CLIPBOARD_CHARS)}")
+    if pointer:
+        ctx += pointer.splitlines()
 
     persona = {
         "name": settings.get("assistant.name") or "",
