@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from ..executor.actions import Actions, resolve_monitor
-from ..executor.outcome import REFUSED, Outcome, UndoStep, done, failed
+from ..executor.outcome import NEEDS_CONFIRMATION, REFUSED, Outcome, UndoStep, done, failed
 from ..router.catalog import Catalog, resolve_target
 from ..settings.schema import SettingError, validate
 from ..settings.store import LockedSettingError, is_locked
@@ -26,20 +26,21 @@ CLAUDE_WRITABLE = ("voice.", "orb.", "message_box.", "personality.", "apps.", "m
 SETTINGS_SECTIONS = ("assistant", "mic", "voice", "orb", "box", "personality", "brain", "monitors",
                      "safety", "vault", "apps", "research", "performance")
 
-NOT_YET = ("browser.get_form", "browser.fill_field", "browser.click", "browser.get_dom", "browser.select",
+NOT_YET = ("browser.get_dom", "browser.select",
            "browser.upload_file", "browser.download", "browser.run_js", "browser.screenshot",
            "email.", "calendar.", "file.", "shell.", "clipboard.", "memory.", "macro.", "vault.",
-           "password_manager.", "web.fetch", "web.capture_proof", "ui.review_card", "ui.show_card",
+           "password_manager.", "web.fetch", "web.capture_proof", "ui.show_card",
            "app.install", "app.uninstall", "screen.read_text")
 
 # observation tools: their result goes back to Claude instead of being an action
-OBSERVE = frozenset({"screen.look"})
+OBSERVE = frozenset({"screen.look", "browser.get_form"})
 
 
 @dataclass
 class StepResult:
     outcome: Outcome
     image_jpeg: bytes | None = None      # for screen.look
+    observation: str = ""                # for browser.get_form: what the page shows, as data
 
 
 class BadArgs(ValueError):
@@ -228,7 +229,8 @@ class PlanTools:
         if not isinstance(text, str) or not text:
             raise BadArgs("needs 'text'")
         if "{{vault:" in text:
-            return failed("Filling in saved details comes with form filling, in the next update.")
+            return failed("Saved details only go into web forms, with browser.fill_field, so they show on a "
+                          "Review card.")
         return self.a.run("input", {"action": "type", "text": text[:5000]})
 
     def t_input_click(self, args: dict) -> Outcome:
@@ -284,6 +286,39 @@ class PlanTools:
         except Exception as exc:
             return StepResult(failed("I couldn't take a look at the screen.", repr(exc)))
         return StepResult(done("Looked at the screen.", verified=True), image_jpeg=jpeg)
+
+    # ------------------------------------------------------------------ web forms
+    def t_browser_get_form(self, args: dict) -> StepResult:
+        form, err = self.a.forms.read()
+        if form is None:
+            return StepResult(failed(err))
+        n = len(form.fields)
+        return StepResult(done(f"Read the form ({n} field{'s' if n != 1 else ''}).", verified=True),
+                          observation=self.a.forms.describe(form))
+
+    def t_browser_fill_field(self, args: dict) -> Outcome:
+        ref = _str(args, "field")
+        if "value" not in args:
+            raise BadArgs("needs 'value'")
+        source = str(args.get("source") or "said").strip().lower()
+        return self.a.forms.fill(ref, args["value"], source=source)
+
+    def t_browser_click(self, args: dict) -> Outcome:
+        return self.a.forms.press(_str(args, "button"))
+
+    def t_ui_review_card(self, args: dict) -> Outcome:
+        notes = args.get("notes")
+        if notes is not None and not (isinstance(notes, list) and all(isinstance(n, str) for n in notes)):
+            raise BadArgs("'notes' should be a list of short lines")
+        total = _str(args, "total", required=False) or ""
+        out = self.a.forms.show_card(submit=_str(args, "submit", required=False) or "", notes=notes, total=total)
+        if out.status == NEEDS_CONFIRMATION:      # the card is up: this step did its job
+            return done("The Review card is showing. Waiting for the user to confirm or cancel.", verified=True)
+        return out
+
+    def t_browser_submit(self, args: dict) -> Outcome:
+        """Reached only through the executor's gate, with a token from a Confirm click."""
+        return self.a.forms.submit(args)
 
     # ------------------------------------------------------------------ settings & undo
     def t_settings_update(self, args: dict) -> Outcome:

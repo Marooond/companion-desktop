@@ -12,7 +12,7 @@ from ..settings import Settings
 from .action_log import ActionLog
 from .actions import Actions
 from .confirm_gate import ConfirmGate
-from .outcome import FAILED, NEEDS_CLAUDE, REFUSED, Outcome
+from .outcome import DONE, FAILED, NEEDS_CLAUDE, REFUSED, Outcome
 from .undo_log import UndoLog
 
 
@@ -129,6 +129,41 @@ class Executor:
         """Run one tool outside a plan (Review-card confirmations, tests)."""
         with self._lock:
             return self._run_step(tool, args, confirm_token).outcome
+
+    # ---------------------------------------------------------------- the Review card window
+    def review(self, method: str, params: dict) -> tuple[bool, Any, Outcome | None]:
+        """A request from the Review card window: (ok, reply data, an outcome to tell the user).
+        The bridge only calls this for messages from that window, so a click there is the only way
+        a submit token is ever issued."""
+        forms = self.actions.forms
+        card_id, version = str(params.get("id") or ""), params.get("version")
+        with self._lock:
+            if method == "get":
+                card = forms.card()
+                return (True, card, None) if card else (False, {"message": "There's no card to show."}, None)
+            if method == "cancel":
+                ok = forms.cancel(card_id)
+                out = Outcome(DONE, "Cancelled. Nothing was sent.", True) if ok else None
+                if ok:
+                    self._write_log("", "review.cancel", {}, "review", out)
+                return True, None, out
+            if method == "reveal":
+                value = forms.reveal(card_id, str(params.get("field") or ""))
+                return (value is not None), {"value": value} if value is not None else {"message": "Can't show that."}, None
+            if method == "apply":
+                card, err = forms.apply(card_id, version, params.get("edits") or {}, params.get("ticks") or {})
+                return (True, card, None) if card else (False, {"message": err}, None)
+            if method == "confirm":
+                what, data = forms.confirm_check(card_id, version, params.get("held") is True)
+                if what == "changed":
+                    return True, {"changed": True, "card": data}, None
+                if what == "refused":
+                    return False, {"message": data}, None
+                token = self.gate.issue("browser.submit", data)      # the Confirm click: the only issuer
+                out = self._run_step("browser.submit", data, token).outcome
+                self.recent.append(f"review card confirmed: {out.status}, {out.message}")
+                return True, {"done": True, "status": out.status}, out
+        return False, {"message": f"Unknown request {method!r}."}, None
 
     def _write_log(self, text: str, intent: str | None, slots: dict, kind: str, out: Outcome) -> None:
         try:

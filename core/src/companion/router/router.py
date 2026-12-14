@@ -26,6 +26,14 @@ SENSITIVE_START = re.compile(
     r"^(delete|remove|erase|wipe|uninstall|install|format|send|email|message|text|reply|forward|"
     r"pay|buy|order|purchase|checkout|book|submit|sign up|register|transfer|share|rename|fill)\b"
 )
+# "fill in this form (with my details)": saved details only. Anything more ("…and put year 3") is Claude's.
+FILL_FORM = re.compile(
+    r"(auto ?fill|fill( in| out)?|complete)( (this|the|that|it)( (web ?)?(form|page|application|sign ?up( form)?))?"
+    r"|( (web ?)?(form|page|application)))?( in| out)?( for me)?"
+    r"( (with|using) (all )?(my )?(saved |usual )?(details|info|information|data))?( for me)?"
+    r"|(fill|put) in my (saved |usual )?(details|info|information)( (here|on this (form|page)))?( for me)?"
+)
+FILL_OBJECT = re.compile(r"^auto ?fill|\b(this|that|it|form|page|application|details|info|information)\b")
 SENSITIVE_ANYWHERE = re.compile(r"\b(password|passwords|card number|payment|checkout|bank details)\b")
 
 
@@ -195,6 +203,9 @@ class Router:
             return _handoff("empty")
         if is_question:
             return _handoff("question")
+        if FILL_FORM.fullmatch(t) and FILL_OBJECT.search(t):
+            # filling is local and sends nothing: the Review card stands between it and the site
+            return _act("fill_form")
         if SENSITIVE_START.search(t) or SENSITIVE_ANYWHERE.search(t):
             # "send this to my other screen" is a window move, not a message
             moved = self._move(t) if t.startswith("send ") and not SENSITIVE_ANYWHERE.search(t) else None

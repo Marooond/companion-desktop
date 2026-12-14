@@ -6,11 +6,13 @@ from pathlib import Path
 
 from companion.platform.base import FlowResult, MediaState, Monitor, Rect, WindowInfo
 
+from fake_forms import FormPlatformMixin
+
 LEFT = Monitor("\\\\.\\DISPLAY1", Rect(-2560, 0, 0, 1600), Rect(-2560, 0, 0, 1528), False)
 MAIN = Monitor("\\\\.\\DISPLAY6", Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1032), True)
 
 
-class FakePlatform:
+class FakePlatform(FormPlatformMixin):
     def __init__(self, tmp: Path):
         self.tmp = tmp
         self.calls: list[tuple] = []
@@ -212,3 +214,35 @@ class FakePlatform:
         for w in self.windows.values():
             self.where[w.hwnd] = LEFT
         return {"moved": moved, "launched": [], "missing": []}
+
+
+# ---------------------------------------------------------------------------- a web form in a browser
+def signup_form():
+    """Like the society sign-up page in SPEC Part C: details, a dropdown, a password, two boxes."""
+    from companion.forms.model import Button, Field, Form
+    return Form("Join the Chess Society", "https://society.example.org/join", [
+        Field("f1", "Full name", required=True),
+        Field("f2", "Email address", required=True),
+        Field("f3", "Student ID"),
+        Field("f4", "Year of study", "select", required=True, options=["1", "2", "3", "4", "Postgraduate"]),
+        Field("f5", "Password", "password", required=True),
+        Field("f6", "Send me marketing emails and offers", "checkbox", checked=True),
+        Field("f7", "I agree to the terms and conditions", "checkbox", required=True, checked=False),
+    ], [Button("b1", "Save draft"), Button("b2", "Join")])
+
+
+class FakeBrowser:
+    """The form page in a fake Chrome window. `on_submit` says what pressing the submit button does:
+    'next' (a thank-you page), 'invalid' (the site rejects a field), 'captcha' or 'nothing'."""
+
+    def __init__(self, platform: "FakePlatform", form=None, on_submit: str = "next"):
+        self.platform = platform
+        self.form = form or signup_form()
+        self.on_submit = on_submit
+        self.pressed: list[str] = []
+        self.window = platform.add_window("Join the Chess Society - Google Chrome", "C:\\Chrome\\chrome.exe",
+                                          "Google Chrome", MAIN)
+        platform.browser = self
+
+    def field(self, fid):
+        return next(f for f in self.form.fields if f.id == fid)

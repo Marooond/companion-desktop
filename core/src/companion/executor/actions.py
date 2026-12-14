@@ -11,7 +11,7 @@ from typing import Any, Callable
 from ..platform.base import Monitor, Rect, WindowInfo
 from ..router.text import format_duration
 from ..settings import Settings
-from .outcome import FAILED, NEEDS_ATTENTION, Outcome, UndoStep, done, failed
+from .outcome import FAILED, NEEDS_ATTENTION, REFUSED, Outcome, UndoStep, done, failed
 
 SOURCE = "router"
 
@@ -99,6 +99,8 @@ class Actions:
         self.settings = settings
         self.on_event = on_event or (lambda kind, text: None)
         self.timers = Timers(platform.notify, lambda label: self.on_event("timer", label))
+        from .forms import FormService
+        self.forms = FormService(platform, settings, lambda kind, data: self.on_event(kind, data))
         self.context_window: WindowInfo | None = None   # "it" inside a sequence
 
     # ------------------------------------------------------------------ dispatch
@@ -441,6 +443,13 @@ class Actions:
 
     # ------------------------------------------------------------------ keyboard & mouse
     def do_input(self, action: str, **kw) -> Outcome:
+        locked = self.forms.locked_window()
+        if locked is not None:
+            # a Review card is waiting: Enter or a click in that page could send the form without it
+            front = self.p.active_window()
+            if front is not None and front.hwnd == locked and (
+                    action == "click" or (action == "keys" and "enter" in kw.get("keys", []))):
+                return Outcome(REFUSED, "The Review card is waiting. Confirm or cancel it there.", False)
         if action == "click":
             ok = self.p.click(kw.get("button", "left"), kw.get("double", False))
             return done("Clicked.", verified=False) if ok else failed("Couldn't click.")
@@ -461,6 +470,11 @@ class Actions:
             ok = self.p.scroll(kw["direction"], kw.get("amount", 5), win)
             return done("Scrolled.", verified=False) if ok else failed("Couldn't scroll.")
         return failed(f"Unknown input action {action}.")
+
+    # ------------------------------------------------------------------ web forms
+    def do_fill_form(self) -> Outcome:
+        """Fill in the form in the browser with your saved details, then show the Review card."""
+        return self.forms.fill_saved()
 
     # ------------------------------------------------------------------ settings by voice
     def do_persona_simple(self, key: str, value: Any = None, delta: float | None = None,
