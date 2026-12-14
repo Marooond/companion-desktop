@@ -65,7 +65,8 @@ Run this **before** Claude. Use fuzzy matching (e.g. RapidFuzz) on app/site name
 | play_spotify | "play X on spotify" | Spotify URI/search → play |
 | media | "pause", "next", "skip", "volume 30", "mute" | media keys / OS volume API |
 | window_move | "move this to my main/left/other monitor" | focused window → target monitor → maximise |
-| window_snap | "snap left", "split screen these two" | OS snap |
+| window_snap | "snap left", "split screen these two", "put it in the top right" | OS snap (halves, top/bottom, quarters) |
+| window_state | "minimise this", "maximise it", "make it smaller", "show desktop" | minimise / maximise / restore / show desktop |
 | close | "close this", "close chrome" | close; **if unsaved changes → hand to Claude** (needs confirm) |
 | layout | "study mode", "work layout" | saved layout preset (apps + positions) |
 | quick_search | "search X" (nothing else) | web search → hand results to Claude only if the user asked a question |
@@ -73,6 +74,8 @@ Run this **before** Claude. Use fuzzy matching (e.g. RapidFuzz) on app/site name
 | system | "lock pc", "bluetooth on", "wifi off", "brightness 50" | OS settings API |
 | screenshot | "screenshot this", "screenshot main monitor" | capture → clipboard + save |
 | persona_simple | "talk faster", "be purple" | update persona JSON (Part C §10) |
+| input | "press ctrl shift t", "type hello", "scroll down", "click", "copy", "new tab", "alt tab" | keyboard / mouse input to the focused window |
+| sequence | "minimise this and put it on the left", "open spotify and youtube" | each part must match a row above; "it" carries over to the next step |
 | undo | "undo that" | executor undo log |
 
 Anything **not** in this table, anything ambiguous, any question, and any form/email/payment/delete request goes to Claude.
@@ -111,6 +114,7 @@ Treat context as the truth about the machine right now. If you need to *see* som
 6. **Escalate** (`"escalate": true`) only if the task needs long multi-app reasoning, sources conflict seriously, or two attempts failed.
 
 ## 3. What you can do (not exhaustive: if a human could do it on this PC, plan it)
+**Anything {{USER_NAME}} can do with a keyboard and mouse, you can do**, using `input.*` (keys, typing, clicks, scrolling), `window.*` and UI Automation. Read loose phrasing by intent: "minimise it and put it on the left so I can see both" means restore the window and snap it to the left half. Only the safety rules below limit this.
 - **Apps & windows:** launch, close, arrange across monitors, save and restore layouts ("study mode").
 - **Browser:** navigate, search, read and summarise pages, compare tabs, download files, extract tables to a spreadsheet, log in **via the password manager only**, and **fill forms** (§5).
 - **Email & messages:** draft, reply, forward, attach files. Always shown on a Review card before sending (§6).
