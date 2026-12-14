@@ -1,0 +1,16 @@
+# Install once per clone:  pre-commit install
+# Both hooks fail closed: if they can't run, the commit is blocked.
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks-staged
+        name: gitleaks (secret scan of staged changes)
+        entry: python tools/hooks/gitleaks_staged.py
+        language: python
+        pass_filenames: false
+        always_run: true
+      - id: no-personal-data
+        name: block personal / runtime data files
+        entry: python tools/hooks/check_staged_paths.py
+        language: python
+        pass_filenames: true

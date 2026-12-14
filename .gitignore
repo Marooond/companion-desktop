@@ -1,0 +1,46 @@
+# ---- SPEC Part G (kept verbatim) ----
+# secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+# personal / runtime data (should live in app-data anyway — belt and braces)
+settings.json
+!config/settings.default.json
+vault*
+memory*.json
+logs/
+*.log
+recordings/
+wakeword_samples/
+screenshots/
+macros/
+# build output
+node_modules/
+target/
+dist/
+__pycache__/
+*.pyc
+.venv/
+
+# ---- additions ----
+# personal data formats that should never be in the repo
+*.enc
+*.wav
+*.flac
+# Claude Code local settings
+.claude/settings.local.json
+# tool caches / build metadata
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+
+# ---- narrow exceptions: source code that shares a name with a pattern above ----
+# (the patterns above would otherwise silently drop these files from git)
+!core/src/companion/**/vault*.py
+!core/src/companion/vault/
+!core/src/companion/macros/
+!core/tests/**/test_vault*.py

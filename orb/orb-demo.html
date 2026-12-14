@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orb demo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { margin: 0; background: #070A10; color: #E6EBF5; font: 14px/1.5 system-ui, sans-serif; padding: 32px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  p { color: #9AA4B8; margin: 0 0 24px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .label { width: 110px; color: #8792A8; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
+  button { height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid #232B3B; background: transparent; color: #E6EBF5; cursor: pointer; }
+  button[aria-pressed="true"] { background: #1A2232; border-color: #38E1FF; }
+  input[type=color] { width: 44px; height: 36px; border: 0; background: none; }
+  .stage { display: flex; gap: 32px; align-items: flex-end; margin-top: 24px; }
+  canvas { display: block; }
+  #big { width: 320px; height: 320px; background: #0B0F17; border-radius: 20px; }
+  #small { width: 64px; height: 64px; }
+  .note { color: #8792A8; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Orb demo</h1>
+<p>Open this file in a browser. The large orb is a preview; the small one is the real overlay size (transparent background).</p>
+
+<div class="row"><span class="label">Style</span><span id="styles"></span></div>
+<div class="row"><span class="label">State</span><span id="states"></span></div>
+<div class="row"><span class="label">Shape-shift</span><span id="shapes"></span></div>
+<div class="row"><span class="label">Performance</span><span id="perf"></span></div>
+<div class="row"><span class="label">Resting colour</span><input type="color" id="accent" value="#38E1FF" aria-label="Resting colour"></div>
+
+<div class="stage">
+  <canvas id="big" role="img" aria-label="Orb preview, large"></canvas>
+  <div><canvas id="small" role="img" aria-label="Orb at overlay size"></canvas><div class="note">64 px overlay</div></div>
+</div>
+
+<script src="orb-engine.js"></script>
+<script>
+  var big = new OrbRenderer(document.getElementById('big'), { background: '#0B0F17' });
+  var small = new OrbRenderer(document.getElementById('small'), { performance: 'eco' });
+  var orbs = [big, small];
+  orbs.forEach(function (o) { o.start(); });
+
+  function group(id, items, apply, initial) {
+    var host = document.getElementById(id), current = initial;
+    items.forEach(function (item) {
+      var b = document.createElement('button');
+      b.textContent = item; b.setAttribute('aria-pressed', String(item === current));
+      b.onclick = function () {
+        current = item;
+        host.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+        apply(item);
+      };
+      host.appendChild(b);
+    });
+  }
+  group('styles', OrbRenderer.STYLES, function (s) { orbs.forEach(function (o) { o.setStyle(s); }); }, 'nebula');
+  group('states', OrbRenderer.STATES, function (s) { orbs.forEach(function (o) { o.setState(s); }); }, 'idle');
+  group('shapes', OrbRenderer.SHAPES, function (s) { orbs.forEach(function (o) { o.setShape(s); }); }, 'orb');
+  group('perf', OrbRenderer.PERFORMANCE, function (m) { big.setPerformance(m); }, 'balanced');
+  document.getElementById('accent').oninput = function (e) { orbs.forEach(function (o) { o.setAccent(e.target.value); }); };
+</script>
+</body>
+</html>
