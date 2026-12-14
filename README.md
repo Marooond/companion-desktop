@@ -55,10 +55,25 @@ stays clickable: only the orb itself takes clicks.
 - If it isn't sure it heard you right and the action matters, it reads it back first ("Did you
   say…?"): answer yes or no.
 - The orb hides itself while a full-screen game, video or presentation is showing.
-- Speech recognition (faster-whisper), the voice (Piper) and speech detection (Silero) all run on
-  your PC, and your voice never leaves it. Only the text of requests the router can't handle goes
-  to Claude, and only if you've switched Claude on. The models (about 670 MB in Balanced mode)
-  download the first time you talk.
+- Speech recognition (faster-whisper), the voice that talks back and speech detection (Silero) all
+  run on your PC, and your voice never leaves it. Only the text of requests the router can't handle
+  goes to Claude, and only if you've switched Claude on. The models (about 670 MB in Balanced mode,
+  plus about 350 MB for the voice) download the first time you talk.
+- **Voices** (Settings → Voice): eight natural-sounding British and American voices from
+  [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) (Apache 2.0; the default is Emma), and
+  lighter, more robotic [Piper](https://github.com/OHF-Voice/piper1-gpl) voices, including a
+  Scottish and a Northern English one.
+- **Scottish and Irish voices** (optional, NVIDIA graphics card only): Isla and Callum (Scottish)
+  and Cian (Irish), made with [Chatterbox Turbo](https://github.com/resemble-ai/chatterbox) (MIT;
+  its output carries Resemble AI's inaudible Perth watermark) from about 15 seconds each of
+  volunteer speakers in the [OpenSLR 83](https://www.openslr.org/83/) recordings (CC BY-SA 4.0;
+  those recordings have no Irish woman). Install them with the button in Settings → Voice, or
+  `uv run companion voices install`. They need about 9 GB in `%LOCALAPPDATA%\Companion\accent-voices`
+  (their own Python environment, since Chatterbox needs older libraries than the app) and about 3 GB
+  of graphics memory while loaded. They warm up in about 30 seconds, during which replies use Emma,
+  then start speaking about 2 seconds after a reply is ready (Kokoro: under 1 second). They close
+  after the same idle time as speech recognition. Speed and pitch don't apply to them.
+  `uv run companion voices remove` deletes the lot.
 - **With an NVIDIA graphics card**, install the GPU extra (`uv sync --extra gpu`, about 1.25 GB of
   NVIDIA libraries) and speech recognition switches to the much more accurate large-v3-turbo model
   on the graphics card (a further 1.6 GB download), at about a quarter of a second per command.
@@ -156,7 +171,10 @@ preview size and at the real overlay size.
 ## Privacy and your data
 
 - The router and all the speech models run on your PC. The microphone is only open while it's
-  listening (after the hotkey, or briefly after it speaks). Audio is never saved.
+  listening (after the hotkey, or briefly after it speaks). Audio is never saved. What the
+  assistant says is made on your PC too; no text is sent anywhere to be spoken.
+- Installing the Scottish and Irish voices downloads from PyPI, download.pytorch.org, Hugging Face
+  and openslr.org. Nothing about you is sent; the speech engine runs with Hugging Face telemetry off.
 - **What goes to Claude**, only for requests the router can't handle, and only with your key: what
   you asked, the last few turns, how your screens are laid out, the titles of open windows, and a
   short clipboard preview. Email addresses, card and phone numbers and keys are taken out of the
