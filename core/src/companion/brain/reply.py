@@ -112,6 +112,11 @@ class SpeakWatcher:
         self.buffer = ""
         self.found: str | None = None
 
+    def new_block(self) -> None:
+        """A new text block began (after a web search, say): the reply's JSON may start here."""
+        if self.found is None:
+            self.buffer = ""
+
     def feed(self, delta: str) -> str | None:
         """Returns the speak text once, the moment it's complete."""
         if self.found is not None:

@@ -29,8 +29,12 @@ SETTINGS_SECTIONS = ("assistant", "mic", "voice", "orb", "box", "personality", "
 NOT_YET = ("browser.get_dom", "browser.select",
            "browser.upload_file", "browser.download", "browser.run_js", "browser.screenshot",
            "email.", "calendar.", "file.", "shell.", "clipboard.", "memory.", "macro.", "vault.",
-           "password_manager.", "web.fetch", "web.capture_proof", "ui.show_card",
+           "password_manager.",
            "app.install", "app.uninstall", "screen.read_text")
+
+# Claude's own server tools, if it puts them in a plan by mistake: they run during its reply, not here
+SERVER_SIDE = {"web.fetch": "web_fetch", "web.capture_proof": "the research card", "web_search": "web_search",
+               "web_fetch": "web_fetch"}
 
 # observation tools: their result goes back to Claude instead of being an action
 OBSERVE = frozenset({"screen.look", "browser.get_form"})
@@ -93,6 +97,8 @@ class PlanTools:
         return any(tool == p or (p.endswith(".") and tool.startswith(p)) for p in NOT_YET)
 
     def run(self, tool: str, args: dict) -> StepResult:
+        if tool in SERVER_SIDE:
+            return StepResult(failed(f"{tool} isn't a plan step: use {SERVER_SIDE[tool]} while you answer."))
         if self.not_available(tool):
             return StepResult(failed(f"I can't do that yet ({tool} isn't available in this version)."))
         handler = getattr(self, "t_" + tool.replace(".", "_"), None)
@@ -315,6 +321,10 @@ class PlanTools:
         if out.status == NEEDS_CONFIRMATION:      # the card is up: this step did its job
             return done("The Review card is showing. Waiting for the user to confirm or cancel.", verified=True)
         return out
+
+    def t_ui_show_card(self, args: dict) -> Outcome:
+        """The research card. Its sources arrive marked `seen` by the brain (opened in this search)."""
+        return self.a.research.show(args)
 
     def t_browser_submit(self, args: dict) -> Outcome:
         """Reached only through the executor's gate, with a token from a Confirm click."""

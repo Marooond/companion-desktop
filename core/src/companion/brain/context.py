@@ -95,6 +95,11 @@ def build(platform, settings, *, request: str, meta: dict, last_actions: list[st
         "monitor_aliases": sorted((settings.get("monitors.aliases") or {}).keys()),
         "layouts": sorted((settings.get("layouts") or {}).keys()),
     }
+    research = {
+        "strictness": settings.get("research.strictness") or "official+reference",
+        "min_sources": settings.get("research.min_sources") or 2,
+        "proof_screenshots": "on" if settings.get("research.proof_screenshots", True) else "off",
+    }
     conversation = meta.get("conversation") or "(new conversation)"
 
     def kv(d: dict) -> str:
@@ -106,5 +111,6 @@ def build(platform, settings, *, request: str, meta: dict, last_actions: list[st
         f"<conversation>\n{conversation}\n</conversation>\n"
         f"<persona>\n{kv(persona)}\n</persona>\n"
         f"<prefs>\n{kv(prefs)}\n</prefs>\n"
+        f"<research>\n{kv(research)}\n</research>\n"
         f"<request>{request}</request>"
     )

@@ -30,8 +30,12 @@ TEST_KEY = "test-key-not-real"
 
 # ---------------------------------------------------------------- a fake Anthropic client
 class FakeStream:
-    def __init__(self, text, stop_reason="end_turn", usage=None, error=None, chunk=7):
+    """One streamed reply. `before` are blocks that come ahead of the text (a web search and its
+    results); `citations` go on the text block."""
+
+    def __init__(self, text, stop_reason="end_turn", usage=None, error=None, chunk=7, before=(), citations=()):
         self.text, self.stop, self.error, self.chunk = text, stop_reason, error, chunk
+        self.before, self.citations = list(before), list(citations)
         self.usage = usage or SimpleNamespace(input_tokens=1000, output_tokens=100,
                                               cache_read_input_tokens=0, cache_creation_input_tokens=0)
 
@@ -43,14 +47,18 @@ class FakeStream:
     def __exit__(self, *a):
         return False
 
-    @property
-    def text_stream(self):
+    def __iter__(self):
+        for b in self.before:
+            yield SimpleNamespace(type="content_block_start", content_block=b)
+        if self.text:
+            yield SimpleNamespace(type="content_block_start", content_block=SimpleNamespace(type="text", text=""))
         for i in range(0, len(self.text), self.chunk):
-            yield self.text[i:i + self.chunk]
+            yield SimpleNamespace(type="content_block_delta",
+                                  delta=SimpleNamespace(type="text_delta", text=self.text[i:i + self.chunk]))
 
     def get_final_message(self):
-        return SimpleNamespace(content=[SimpleNamespace(type="text", text=self.text)],
-                               stop_reason=self.stop, usage=self.usage)
+        text = [SimpleNamespace(type="text", text=self.text, citations=self.citations)] if self.text else []
+        return SimpleNamespace(content=self.before + text, stop_reason=self.stop, usage=self.usage)
 
 
 class FakeClient:
@@ -442,11 +450,17 @@ def test_typing_saved_details_is_only_for_web_forms(tools, plat):
     assert not any(c[0] == "type" for c in plat.calls)
 
 
-@pytest.mark.parametrize("tool", ["email.draft", "calendar.create_event", "browser.get_dom", "web.fetch",
+@pytest.mark.parametrize("tool", ["email.draft", "calendar.create_event", "browser.get_dom", "browser.screenshot",
                                   "file.move", "clipboard.set"])
 def test_tools_not_in_this_version_fail_clearly(tools, tool):
     out = tools.run_tool(tool, {})
     assert out.status == FAILED and "isn't available" in out.message
+
+
+@pytest.mark.parametrize("tool", ["web.fetch", "web.capture_proof", "web_search"])
+def test_server_side_tools_planned_as_steps_say_how_to_use_them(tools, tool):
+    out = tools.run_tool(tool, {"url": "https://example.com"})
+    assert out.status == FAILED and "isn't a plan step" in out.message
 
 
 def test_unknown_tools_and_bad_args(tools):
@@ -532,3 +546,64 @@ def test_claude_reads_a_form_fills_it_and_stops_at_the_card(make, router, plat):
     sent = json.dumps(client.calls)
     assert "<page_data" in sent and "Sam Rivers" not in sent          # the saved value never goes to Claude
     assert len(client.calls) == 2
+
+
+# ---------------------------------------------------------------- research (Phase 7)
+def _search_blocks(*urls):
+    return [SimpleNamespace(type="server_tool_use", name="web_search", input={"query": "q"}),
+            SimpleNamespace(type="web_search_tool_result",
+                            content=[SimpleNamespace(type="web_search_result", url=u, title="t") for u in urls])]
+
+
+def _card(*sources):
+    return {"kind": "research", "question": "how old is yone", "answer": "Not officially stated",
+            "confidence": "high", "why": "official site is silent", "breakdown": ["Inference: older than Yasuo"],
+            "sources": [{"url": u, "title": "t", "type": "official", "passage": "words", "seen": True}
+                        for u in sources]}
+
+
+def test_research_runs_web_tools_and_shows_an_honest_card(make, router, usage):
+    official, made_up = "https://www.leagueoflegends.com/en-gb/champions/yone/", "https://invented.example/yone"
+    text = json.dumps(reply("Not officially stated; low confidence.", plan=[("ui.show_card", _card(official, made_up))]))
+    ex, client, events = make([FakeStream(text, before=_search_blocks(official))])
+    cards = ex.actions.research
+    cards.capture = lambda sources, on_done: None            # no browser in tests
+    out = ask(ex, router, "how old is yone from league of legends")
+    assert out.status == DONE and out.message == "Not officially stated; low confidence."
+    sent = client.calls[0]
+    assert [t["name"] for t in sent["tools"]] == ["web_search", "web_fetch"]
+    assert all(t.get("max_uses") for t in sent["tools"])
+    card = cards.get()
+    assert [s["seen"] for s in card["sources"]] == [True, False]     # Claude's "seen" is overwritten
+    assert card["confidence"] == "medium"                             # one checked site isn't enough for high
+    assert ("researching", "Searching the web…") in events and ("research_open", card["id"]) in events
+
+
+def test_a_paused_search_is_resumed_without_an_extra_message(make, router, usage):
+    url = "https://www.leagueoflegends.com/en-gb/champions/yone/"
+    paused = FakeStream("", stop_reason="pause_turn", before=_search_blocks(url))
+    final = json.dumps(reply("Not officially stated.", plan=[("ui.show_card", _card(url))]))
+    ex, client, _ = make([paused, final])
+    ex.actions.research.capture = lambda sources, on_done: None
+    out = ask(ex, router, "how old is yone from league of legends")
+    assert out.status == DONE and len(client.calls) == 2
+    resumed = client.calls[1]["messages"]
+    assert [m["role"] for m in resumed] == ["user", "assistant"]     # the paused turn, sent back as it was
+    assert ex.actions.research.get()["sources"][0]["seen"] is True   # what the paused part found still counts
+    assert usage.month()["requests"] == 2
+
+
+def test_a_search_that_never_finishes_is_stopped(make, router, usage):
+    url = "https://example.com/"
+    ex, client, _ = make([FakeStream("", stop_reason="pause_turn", before=_search_blocks(url)) for _ in range(4)])
+    out = ask(ex, router, "how old is yone from league of legends")
+    assert out.status == FAILED and "taking too long" in out.message
+
+
+def test_web_search_switched_off_for_the_org_is_explained(make, router):
+    err = anthropic.BadRequestError("web search is not enabled for this organization",
+                                    response=httpx2.Response(400, request=httpx2.Request("POST", "https://x")),
+                                    body=None)
+    ex, _, _ = make([FakeStream("", error=err)])
+    out = ask(ex, router, "how old is yone from league of legends")
+    assert out.status == FAILED and "Console" in out.message

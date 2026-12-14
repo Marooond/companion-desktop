@@ -29,6 +29,17 @@ EFFORT = {"claude-haiku-5-5": "low"}   # quick plans; the stronger models think 
 DEFAULT_EFFORT = "medium"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 NO_SERVER_FALLBACK = ("claude-haiku-5-5",)
+MAX_RESUMES = 3                # a long search can pause the turn; resume it at most this often
+
+# Research (SPEC Part C §7): Anthropic runs these on its servers. Results come straight back to Claude
+# ("direct"), which is quicker than letting it filter them with code first. Searches cost $10 per
+# 1,000 on top of tokens, so each request may make only a few.
+WEB_TOOLS = [
+    {"type": "web_search_20260318", "name": "web_search", "max_uses": 5, "allowed_callers": ["direct"]},
+    {"type": "web_fetch_20260318", "name": "web_fetch", "max_uses": 4, "allowed_callers": ["direct"],
+     "max_content_tokens": 12000, "citations": {"enabled": True}},
+]
+SERVER_BLOCKS = ("server_tool_use", "web_search_tool_result", "web_fetch_tool_result")
 
 
 @dataclass
@@ -68,6 +79,9 @@ def _client_error(exc: Exception) -> BrainError:
         text = str(getattr(exc, "message", exc)).lower()
         if "credit" in text or "billing" in text:
             return BrainError("Your Anthropic account is out of credit. Top it up at console.anthropic.com.", detail)
+        if "web search" in text or "web fetch" in text or "web_search" in text or "web_fetch" in text:
+            return BrainError("Web search is turned off for your Anthropic organisation, so I can't look things "
+                              "up. An admin can turn it on in the Claude Console under Capabilities.", detail)
         return BrainError("Claude couldn't take that request. It's been logged.", detail)
     if isinstance(exc, anthropic.APIStatusError):
         return BrainError("Claude is having trouble right now. Try again shortly.", detail)
@@ -96,6 +110,73 @@ def check_key(key: str, *, factory: Callable[[str], Any] | None = None) -> str:
         return "bad"
     except anthropic.AnthropicError:
         return "unknown"
+
+
+def _get(obj, name: str, default=None):
+    return obj.get(name, default) if isinstance(obj, dict) else getattr(obj, name, default)
+
+
+def norm_url(url: str) -> str:
+    """For matching a card's source against the pages Claude saw: no scheme, www., fragment or
+    trailing slash."""
+    u = str(url or "").strip().split("#", 1)[0]
+    for prefix in ("https://", "http://"):
+        if u.lower().startswith(prefix):
+            u = u[len(prefix):]
+    if u.lower().startswith("www."):
+        u = u[4:]
+    return u.rstrip("/").lower()
+
+
+def collect_sources(blocks, seen: dict[str, str]) -> None:
+    """Every page the web tools returned or a citation pointed at, with a passage where one is known."""
+    for b in blocks:
+        btype = _get(b, "type", "")
+        if btype == "web_search_tool_result":
+            content = _get(b, "content")
+            if isinstance(content, list):
+                for r in content:
+                    if _get(r, "url"):
+                        seen.setdefault(norm_url(_get(r, "url")), "")
+        elif btype == "web_fetch_tool_result":
+            content = _get(b, "content")
+            if _get(content, "url"):
+                seen.setdefault(norm_url(_get(content, "url")), "")
+        elif btype == "text":
+            for c in _get(b, "citations") or []:
+                url, quote = _get(c, "url"), _get(c, "cited_text") or ""
+                if url:
+                    key = norm_url(url)
+                    if not seen.get(key):
+                        seen[key] = str(quote)
+
+
+def mark_sources(args: dict, seen: dict[str, str]) -> dict:
+    """The card's sources, each marked with whether Claude really opened it in this request (Claude
+    can't set that itself), and given the cited passage when it didn't quote one."""
+    out = dict(args)
+    sources = []
+    for item in args.get("sources") or []:
+        if not isinstance(item, dict):
+            continue
+        item = {k: v for k, v in item.items() if k != "seen"}
+        key = norm_url(item.get("url", ""))
+        item["seen"] = key in seen
+        if item["seen"] and not str(item.get("passage") or "").strip() and seen[key]:
+            item["passage"] = seen[key]
+        sources.append(item)
+    out["sources"] = sources
+    return out
+
+
+def reply_text(blocks) -> str:
+    """The JSON reply: the text after the last search or fetch (anything before it was Claude
+    thinking aloud while it looked things up)."""
+    last = max((i for i, b in enumerate(blocks) if _get(b, "type", "") in SERVER_BLOCKS), default=-1)
+    tail = "".join(_get(b, "text", "") or "" for b in blocks[last + 1:] if _get(b, "type", "") == "text")
+    if "{" in tail or last == -1:
+        return tail
+    return "".join(_get(b, "text", "") or "" for b in blocks if _get(b, "type", "") == "text")
 
 
 class ClaudeBrain:
@@ -127,10 +208,11 @@ class ClaudeBrain:
             return self._client
 
     # ------------------------------------------------------------------ one call
-    def _call(self, client, model: str, system: list, messages: list, on_speak: Callable[[str], None]):
-        """Stream one reply. Says `speak` as soon as it's complete. Returns (text, final message)."""
+    def _call(self, client, model: str, system: list, messages: list, on_speak: Callable[[str], None],
+              on_search: Callable[[], None] = lambda: None):
+        """Stream one reply. Says `speak` as soon as it's complete. Returns the final message."""
         watcher = SpeakWatcher()
-        kwargs = dict(model=model, max_tokens=MAX_TOKENS, system=system, messages=messages,
+        kwargs = dict(model=model, max_tokens=MAX_TOKENS, system=system, messages=messages, tools=WEB_TOOLS,
                       output_config={"effort": EFFORT.get(model, DEFAULT_EFFORT)})
         if model in NO_SERVER_FALLBACK:
             stream_cm = client.messages.stream(**kwargs)
@@ -138,13 +220,36 @@ class ClaudeBrain:
             # if a safety check declines on this model, the API reruns it on a fallback model itself
             stream_cm = client.beta.messages.stream(**kwargs, betas=[FALLBACK_BETA], fallbacks="default")
         with stream_cm as stream:
-            for delta in stream.text_stream:
-                said = watcher.feed(delta)
-                if said:
-                    on_speak(said)
-            final = stream.get_final_message()
-        text = "".join(getattr(b, "text", "") for b in final.content if getattr(b, "type", "") == "text")
-        return text, final, watcher.found
+            for event in stream:
+                kind = getattr(event, "type", "")
+                if kind == "content_block_start":
+                    block = getattr(event, "content_block", None)
+                    btype = getattr(block, "type", "")
+                    if btype == "text":
+                        watcher.new_block()        # the JSON reply starts a block of its own
+                    elif btype == "server_tool_use":
+                        on_search()
+                elif kind == "content_block_delta":
+                    delta = getattr(event, "delta", None)
+                    if getattr(delta, "type", "") == "text_delta":
+                        said = watcher.feed(delta.text)
+                        if said:
+                            on_speak(said)
+            return stream.get_final_message()
+
+    def _complete(self, client, model: str, system: list, messages: list, on_speak, on_search):
+        """One reply, resumed if a long search paused it. Returns (final message, every content block)."""
+        blocks: list = []
+        convo = list(messages)
+        for _ in range(MAX_RESUMES + 1):
+            final = self._call(client, model, system, convo, on_speak, on_search)
+            self.usage.add(model, final.usage)
+            blocks += list(final.content)
+            if final.stop_reason != "pause_turn":
+                return final, blocks
+            # send the paused turn back unchanged and the server carries on (no extra user message)
+            convo = convo + [{"role": "assistant", "content": final.content}]
+        raise BrainError("That search was taking too long, so I stopped it. Try a narrower question.")
 
     # ------------------------------------------------------------------ a whole request
     def handle(self, route: RouteResult, meta: dict, ctx: BrainContext) -> Outcome:
@@ -190,9 +295,17 @@ class ClaudeBrain:
             spoken.append(text)
             ctx.on_speak(text)
 
+        seen: dict[str, str] = {}          # every page opened or cited in this request -> a passage from it
+        searching = {"said": False}
+
+        def on_search() -> None:
+            if not searching["said"]:
+                searching["said"] = True
+                self.on_event("researching", "Searching the web…")
+
         for _ in range(MAX_ROUNDS):
             try:
-                text, final, _ = self._call(client, model, system, messages, say)
+                final, blocks = self._complete(client, model, system, messages, say, on_search)
             except BrainError:
                 raise
             except Exception as exc:
@@ -200,8 +313,9 @@ class ClaudeBrain:
                 if isinstance(exc, anthropic.AnthropicError):
                     raise _client_error(exc) from exc
                 raise
-            self.usage.add(model, final.usage)
             self._warn_near_cap(state)
+            collect_sources(blocks, seen)
+            text = reply_text(blocks)
 
             if final.stop_reason == "refusal":
                 return Outcome(FAILED, "I can't help with that one.", False, detail="Claude declined the request.")
@@ -227,7 +341,8 @@ class ClaudeBrain:
             round_results: list[tuple[str, StepResult]] = []
             images: list[bytes] = []
             for step in reply.plan:
-                res = ctx.run_step(step.tool, step.args)
+                args = mark_sources(step.args, seen) if step.tool == "ui.show_card" else step.args
+                res = ctx.run_step(step.tool, args)
                 round_results.append((step.tool, res))
                 if res.outcome.undo is not None:
                     undos.append(res.outcome.undo)
@@ -256,7 +371,7 @@ class ClaudeBrain:
                               + ("\nOne step failed: try one other way, or tell the user what failed and the "
                                  "best next step." if step_failed else "")}]
             content += [image_block(j) for j in images]
-            messages = messages + [{"role": "assistant", "content": final.content},
+            messages = messages + [{"role": "assistant", "content": blocks},
                                    {"role": "user", "content": content}]
         return self._finish(reply, results, round_results, undos, spoken)
 
