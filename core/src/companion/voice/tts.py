@@ -1,7 +1,9 @@
-"""Text-to-speech with Piper. Speaks sentence by sentence and can be cut off instantly."""
+"""Text-to-speech: Kokoro, Piper or Chatterbox (see catalog.py). Speaks a sentence at a time and
+can be cut off instantly."""
 
 from __future__ import annotations
 
+import logging
 import queue
 import re
 import threading
@@ -13,7 +15,10 @@ import numpy as np
 
 from ..settings import Settings
 
+log = logging.getLogger(__name__)
+
 BLOCK_SECONDS = 0.05
+DEFAULT_VOICE = "kokoro:bf_emma"
 
 
 def speakable(text: str, limit: int = 240) -> str:
@@ -53,6 +58,8 @@ class Speaker:
                  on_state: Callable[[bool], None] | None = None):
         self.settings = settings
         self.models_dir = models_dir / "piper"
+        self._kokoro = None              # the shared Kokoro model, while loaded
+        self._fallback = None            # the default voice, while a chosen one warms up
         self.on_level = on_level or (lambda level: None)
         self.on_state = on_state or (lambda speaking: None)
         self._voice = None
@@ -101,7 +108,8 @@ class Speaker:
         return self._done.wait(timeout)
 
     def preload_async(self) -> None:
-        if self._voice is None:
+        wanted = self.settings.get("voice.tts_voice") or DEFAULT_VOICE
+        if self._voice is None or self._voice_name != wanted:
             threading.Thread(target=self._quiet_load, name="tts-preload", daemon=True).start()
 
     def _quiet_load(self) -> None:
@@ -111,21 +119,64 @@ class Speaker:
             pass
 
     def ensure_voice(self, name: str | None = None):
-        name = name or self.settings.get("voice.tts_voice") or "en_GB-cori-medium"
+        """The engine for this voice, loading (and the first time, downloading) it if needed."""
+        from . import catalog, engines
+        name = name or self.settings.get("voice.tts_voice") or DEFAULT_VOICE
         self._last_used = time.monotonic()
         with self._load_lock:
             if self._voice is not None and self._voice_name == name:
                 return self._voice
-            from piper import PiperVoice
-            from piper.download_voices import download_voice
-            self.models_dir.mkdir(parents=True, exist_ok=True)
-            model = self.models_dir / f"{name}.onnx"
-            if not model.exists():
-                download_voice(name, self.models_dir)
-            voice = self._voice = PiperVoice.load(model)
-            self._voice_name = name
+            catalog.download(name)
+            kind = catalog.engine_of(name)
+            if kind == "kokoro":
+                voice = engines.KokoroEngine(self._kokoro_model(), name.split(":", 1)[1])
+            elif kind == "chatterbox":
+                from . import accents
+                voice = accents.engine(name)
+            else:
+                voice = engines.PiperEngine(self.models_dir / f"{name}.onnx")
+                if catalog.engine_of(DEFAULT_VOICE) != "kokoro" or self._fallback is None:
+                    self._kokoro = None      # nothing else needs the Kokoro model
+            old, self._voice, self._voice_name = self._voice, voice, name
+            # leaving the accent voices for good (not just a preview of another): free the GPU
+            if (old is not None and hasattr(old, "close") and kind != "chatterbox"
+                    and catalog.engine_of(self.settings.get("voice.tts_voice") or DEFAULT_VOICE) != "chatterbox"):
+                old.close()
         self._start_watchdog()
         return voice
+
+    def _kokoro_model(self):
+        from . import catalog, engines
+        if self._kokoro is None:
+            self._kokoro = engines.KokoroModel(catalog.kokoro_dir())
+        return self._kokoro
+
+    def fallback_voice(self):
+        """The default voice, for when the chosen one can't speak yet (still warming up, or broken)."""
+        from . import catalog, engines
+        with self._load_lock:
+            if self._fallback is None:
+                catalog.download(DEFAULT_VOICE)
+                self._fallback = engines.KokoroEngine(self._kokoro_model(), DEFAULT_VOICE.split(":", 1)[1])
+            return self._fallback
+
+    def _voice_for(self, name: str | None, preview: bool):
+        """The voice to speak with now: the chosen one, or the default if that one can't speak yet.
+        A preview waits for a warming voice instead, since hearing that voice is the point."""
+        chosen = name or self.settings.get("voice.tts_voice") or DEFAULT_VOICE
+        try:
+            voice = self.ensure_voice(name)
+        except Exception:
+            if chosen == DEFAULT_VOICE:
+                raise
+            log.warning("voice %s failed to load; using the default", chosen, exc_info=True)
+            return self.fallback_voice()
+        if getattr(voice, "ready", True):
+            return voice
+        if preview:
+            voice.wait_ready(stop=self._stop)
+            return voice
+        return self.fallback_voice()
 
     @property
     def loaded(self) -> bool:
@@ -135,7 +186,11 @@ class Speaker:
         """Free the voice (~80 MB). It reloads in under a second, while the user is still talking."""
         with self._load_lock:
             if not self._speaking.is_set() and self._q.empty():
+                if hasattr(self._voice, "close"):
+                    self._voice.close()      # the accent voices' speech server
                 self._voice = None
+                self._kokoro = None
+                self._fallback = None
 
     def _start_watchdog(self) -> None:
         if self._watchdog and self._watchdog.is_alive():
@@ -161,7 +216,7 @@ class Speaker:
             try:
                 self._say(*item)
             except Exception:
-                pass  # a voice problem must never take the assistant down
+                log.warning("speaking failed", exc_info=True)  # never takes the assistant down
             finally:
                 self._speaking.clear()
                 self.on_level(0.0)
@@ -171,28 +226,29 @@ class Speaker:
 
     def _say(self, text: str, opts: dict | None = None) -> None:
         import sounddevice as sd
-        from piper import SynthesisConfig
 
         from .audio import _find_device
 
         get = (lambda k, d: opts.get(k, d)) if opts else (lambda k, d: self.settings.get(f"voice.{k}", d))
-        voice = self.ensure_voice(opts.get("voice") if opts else None)
+        voice = self._voice_for(opts.get("voice") if opts else None, preview=bool(opts))
+        if self._stop.is_set():
+            return
         speed = float(get("speed", 1.0) or 1.0)
         volume = float(get("volume", 1.0) if get("volume", 1.0) is not None else 1.0)
-        shift = pitch_factor(get("pitch", 0))
+        shift = pitch_factor(get("pitch", 0)) if getattr(voice, "adjustable", True) else 1.0
         # pitch: synthesise slower by the shift, then squeeze it back to length (raises the pitch)
-        cfg = SynthesisConfig(length_scale=shift / max(0.5, min(2.0, speed)), volume=volume)
-        rate = voice.config.sample_rate
+        length_scale = shift / max(0.5, min(2.0, speed))
+        rate = voice.sample_rate
         block = int(rate * BLOCK_SECONDS)
         device = _find_device(self.settings.get("voice.output_device"), "output")
         with sd.OutputStream(samplerate=rate, channels=1, dtype="float32", device=device) as out:
-            for chunk in voice.synthesize(text, syn_config=cfg):   # one sentence at a time
+            for chunk in voice.chunks(text, length_scale, volume):   # a sentence at a time
                 if self._stop.is_set():
                     return
                 if not self._speaking.is_set():
                     self._speaking.set()
                     self.on_state(True)
-                audio = shift_pitch(chunk.audio_float_array.astype(np.float32), shift)
+                audio = shift_pitch(chunk, shift)
                 for i in range(0, len(audio), block):
                     if self._stop.is_set():
                         return

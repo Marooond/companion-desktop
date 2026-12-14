@@ -12,7 +12,7 @@
     }
   },
   "voice": {
-    "tts_voice": "en_GB-cori-medium",
+    "tts_voice": "kokoro:bf_emma",
     "speed": 1.0,
     "pitch": 0,
     "volume": 1.0,

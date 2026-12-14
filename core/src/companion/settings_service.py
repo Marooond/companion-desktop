@@ -63,6 +63,7 @@ class SettingsService:
         self._wake_stop: threading.Event | None = None
         self._pause_lock = threading.Lock()
         self._pause_timer: threading.Timer | None = None
+        self._installing = threading.Event()
 
     # ---------------------------------------------------------------- dispatch
     def call(self, method: str, params: dict, reply: Callable[[bool, Any], None]) -> None:
@@ -185,6 +186,8 @@ class SettingsService:
         if self.b.voice and ("performance.mode" in keys or "performance.keep_stt_loaded" in keys):
             if self.c.settings.get("performance.mode") == "max" or self.c.settings.get("performance.keep_stt_loaded"):
                 self.b.voice.stt.preload_async(both=True)
+        if self.b.voice and "voice.tts_voice" in keys:
+            self.b.voice.tts.preload_async()     # a new voice loads (or warms up) straight away
         self.c.notify("settings", keys[0] if keys else "")
 
     def rpc_hotkey_check(self, combo: str) -> dict:
@@ -307,10 +310,14 @@ class SettingsService:
             try:
                 if not catalog.installed(voice):
                     self.send("voice_download", voice=voice, state="downloading")
-                    from piper.download_voices import download_voice
-                    catalog.voices_dir().mkdir(parents=True, exist_ok=True)
-                    download_voice(voice, catalog.voices_dir())
+                    catalog.download(voice)
                     self.send("voice_download", voice=voice, state="done")
+                if catalog.engine_of(voice) == "chatterbox":
+                    engine = tts.ensure_voice(voice)
+                    if not engine.ready:
+                        self.send("voice_download", voice=voice, state="warming")
+                        engine.wait_ready()
+                        self.send("voice_download", voice=voice, state="done")
                 tts.preview(text or catalog.SAMPLE, voice, clean["voice.speed"], clean["voice.pitch"],
                             clean["voice.volume"])
                 reply(True, {"playing": True, "installed": True})
@@ -319,6 +326,38 @@ class SettingsService:
                 reply(False, {"message": f"Couldn't get that voice: {exc}"})
         threading.Thread(target=run, name="voice-preview", daemon=True).start()
     rpc_voice_preview.deferred = True  # type: ignore[attr-defined]
+
+    def rpc_accents_install(self, reply) -> None:
+        """Install the Scottish and Irish voices (several GB; minutes). Progress goes to the window."""
+        from .voice import accents, catalog
+        if self._installing.is_set():
+            raise ServiceError("The install is already running.")
+        self._installing.set()
+
+        def run() -> None:
+            try:
+                accents.install(lambda text: self.send("accents_progress", text=text))
+                reply(True, {"voices": catalog.listing()})
+            except Exception as exc:
+                reply(False, {"message": f"Couldn't install the Scottish and Irish voices: {exc}"})
+            finally:
+                self._installing.clear()
+        threading.Thread(target=run, name="accents-install", daemon=True).start()
+    rpc_accents_install.deferred = True  # type: ignore[attr-defined]
+
+    def rpc_accents_remove(self) -> dict:
+        from .voice import accents, catalog
+        if self._installing.is_set():
+            raise ServiceError("Wait for the install to finish first.")
+        if catalog.engine_of(self.c.settings.get("voice.tts_voice") or "") == "chatterbox":
+            self.c.settings.update({"voice.tts_voice": "kokoro:bf_emma"}, source=SOURCE_SETTINGS_UI)
+        if self.b.voice:
+            self.b.voice.tts.unload()
+        try:
+            accents.remove()
+        except OSError as exc:
+            raise ServiceError(f"Couldn't delete every file ({exc}). Close the app and try again.") from exc
+        return {"voices": catalog.listing(), "settings": self.c.settings.data}
 
     def rpc_voice_stop(self) -> dict:
         if self.b.voice:

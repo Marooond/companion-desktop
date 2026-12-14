@@ -56,7 +56,12 @@ def main(argv: list[str] | None = None) -> int:
     inst = sub.add_parser("install", help="add the app to your Start menu and desktop (build it first)")
     inst.add_argument("--no-desktop", action="store_true", help="Start menu only")
     sub.add_parser("uninstall", help="remove the app and its shortcuts")
+    vo = sub.add_parser("voices", help="the optional Scottish and Irish voices (NVIDIA GPU, about 9 GB)")
+    vo.add_argument("action", choices=("status", "install", "remove"))
     args = p.parse_args(argv)
+
+    if args.cmd == "voices":
+        return _voices(args.action)
 
     if args.cmd in ("install", "uninstall"):
         from .install import InstallError, install, uninstall
@@ -99,6 +104,25 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "monitors":
         for m in c.platform.monitors():
             print(f"{m.device:14} primary={m.primary!s:5} {m.rect}")
+    return 0
+
+
+def _voices(action: str) -> int:
+    from .voice import accents
+    if action == "install":
+        try:
+            accents.install(lambda text: print(text, flush=True))
+        except OSError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+    elif action == "remove":
+        accents.remove()
+        print("Removed.")
+    else:
+        ok, why = accents.available()
+        done = [v.name + " (" + v.accent + ")" for v in accents.voices() if accents.installed(v.id)]
+        print(f"Installed: {', '.join(done)}" if done else f"Not installed. {why}")
+        print(f"Folder: {accents.home()}")
     return 0
 
 

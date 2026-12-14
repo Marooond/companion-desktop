@@ -258,7 +258,7 @@ def test_snapshot_has_everything_the_window_shows(bridge):
     assert "safety." in snap["locked"] and "orb.style" in snap["editable"]
     meta = snap["meta"]
     assert meta["has_api_key"] is False and meta["voice_available"] is False
-    assert {v["id"] for v in meta["voices"]} >= {"en_GB-cori-medium", "en_US-amy-medium"}
+    assert {v["id"] for v in meta["voices"]} >= {"kokoro:bf_emma", "en_GB-cori-medium", "cbx:irish_male"}
     assert [m["id"] for m in meta["wake_models"]] == ["hey_jarvis", "hey_mycroft", "hey_rhasspy", "alexa"]
     assert meta["monitors"] and meta["monitors"][0]["number"] == 1
 
@@ -363,7 +363,7 @@ def test_voice_preview_without_voice_explains(bridge):
 
 def test_voice_catalogue():
     ids = [v["id"] for v in catalog.listing()]
-    assert ids[0] == "en_GB-cori-medium" and len(ids) == len(set(ids))
+    assert ids[0] == "kokoro:bf_emma" and len(ids) == len(set(ids))
     assert catalog.is_known_voice("en_US-ryan-medium") and not catalog.is_known_voice("en_US-nobody-medium")
 
 
