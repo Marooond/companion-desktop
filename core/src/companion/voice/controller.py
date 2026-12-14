@@ -65,6 +65,7 @@ class VoiceController:
         self._pending: tuple[str, float] | None = None
         self._last_route: RouteResult | None = None
         self.hotkey: GlobalHotkey | None = None
+        self.hotkey_paused = False      # Settings is recording a new shortcut
         self.wake = None
 
     # ---------------------------------------------------------------- lifecycle
@@ -86,13 +87,7 @@ class VoiceController:
         """The push-to-talk shortcut and the wake word, as the settings say (none in text-only mode)."""
         if self.settings.get("voice.text_only"):
             return
-        combo = self.settings.get("assistant.push_to_talk") or "Ctrl+Space"
-        try:
-            self.hotkey = GlobalHotkey(combo, lambda: self.trigger("hotkey"))
-            self.hotkey.start()
-        except HotkeyError as exc:
-            self.hotkey = None
-            self.on_notice(str(exc))
+        self._start_hotkey()
         ww = self.settings.get("assistant.wake_word") or {}
         if ww.get("enabled") and ww.get("model"):
             from .wakeword import WakeWordListener
@@ -101,11 +96,25 @@ class VoiceController:
                                          float(ww.get("threshold", 0.5)))
             self.wake.start()
 
-    def _stop_triggers(self) -> None:
+    def _start_hotkey(self) -> None:
+        if self.hotkey or self.hotkey_paused or self.settings.get("voice.text_only"):
+            return
+        combo = self.settings.get("assistant.push_to_talk") or "Ctrl+Space"
+        try:
+            self.hotkey = GlobalHotkey(combo, lambda: self.trigger("hotkey"))
+            self.hotkey.start()
+        except HotkeyError as exc:
+            self.hotkey = None
+            self.on_notice(str(exc))
+
+    def _stop_hotkey(self) -> None:
         if self.hotkey:
             self.hotkey.stop()
             self.hotkey.join()
             self.hotkey = None
+
+    def _stop_triggers(self) -> None:
+        self._stop_hotkey()
         if self.wake:
             self.wake.stop()
             self.wake = None
@@ -114,6 +123,12 @@ class VoiceController:
         """Settings changed the shortcut, the wake word, the mic or text-only mode: apply it now."""
         self._stop_triggers()
         self._start_triggers()
+
+    def pause_hotkey(self, paused: bool) -> None:
+        """Let go of the talk shortcut while Settings records a new one, so Windows passes the keys
+        through instead of starting to listen."""
+        self.hotkey_paused = paused
+        (self._stop_hotkey if paused else self._start_hotkey)()
 
     def pause_wake(self, paused: bool) -> None:
         """Let Settings use the mic (meter, wake-word tuning) without the wake word listening too."""

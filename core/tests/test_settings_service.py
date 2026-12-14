@@ -163,6 +163,77 @@ def test_shortcut_taken_by_another_app_is_refused(bridge):
     assert rpc(bridge, "hotkey_check", combo="J")["result"]["ok"] is False
 
 
+class RecordingVoice:
+    """Stands in for the voice controller: remembers what the bridge asked of it."""
+    class tts:
+        @staticmethod
+        def stop(): pass
+
+    def __init__(self):
+        self.calls, self.hotkey = [], None
+
+    def pause_hotkey(self, paused):
+        self.calls.append(paused)
+
+    def stop(self): pass
+
+
+def test_shortcuts_pause_while_recording_and_come_back(bridge):
+    bridge.voice = RecordingVoice()
+    restarts = []
+    bridge.restart_type_hotkey = lambda: restarts.append(bridge.hotkeys_paused)
+    assert rpc(bridge, "hotkeys_pause", on=True)["result"] == {"paused": True}
+    assert bridge.hotkeys_paused and bridge.voice.calls == [True] and restarts == [True]
+    rpc(bridge, "hotkeys_pause", on=True)                       # twice is harmless
+    assert bridge.voice.calls == [True]
+    rpc(bridge, "hotkeys_pause", on=False)
+    assert not bridge.hotkeys_paused and bridge.voice.calls == [True, False] and restarts == [True, False]
+
+
+def test_paused_shortcuts_come_back_on_their_own_and_when_settings_closes(bridge, monkeypatch):
+    import time
+    bridge.voice = RecordingVoice()
+    bridge.restart_type_hotkey = lambda: None
+    monkeypatch.setattr(type(bridge.settings_service), "HOTKEY_PAUSE_LIMIT_S", 0.05)
+    rpc(bridge, "hotkeys_pause", on=True)
+    deadline = time.monotonic() + 3
+    while bridge.hotkeys_paused and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not bridge.hotkeys_paused and bridge.voice.calls == [True, False]
+
+    monkeypatch.setattr(type(bridge.settings_service), "HOTKEY_PAUSE_LIMIT_S", 60)
+    rpc(bridge, "hotkeys_pause", on=True)
+    bridge.settings_service.close()
+    assert not bridge.hotkeys_paused and bridge.voice.calls == [True, False, True, False]
+
+
+def test_voice_controller_keeps_the_talk_shortcut_off_while_paused(monkeypatch):
+    from companion.voice import controller as ctl
+    registered = []
+
+    class FakeHotkey:
+        def __init__(self, combo, cb):
+            self.combo = combo
+            registered.append(combo)
+
+        def start(self): pass
+        def stop(self): registered.append("stop")
+        def join(self): pass
+
+    monkeypatch.setattr(ctl, "GlobalHotkey", FakeHotkey)
+    vc = ctl.VoiceController.__new__(ctl.VoiceController)
+    vc.settings = {"assistant.push_to_talk": "Ctrl+Space", "voice.text_only": False}
+    vc.hotkey, vc.hotkey_paused, vc.on_notice = None, False, lambda m: None
+    vc._start_hotkey()
+    assert registered == ["Ctrl+Space"]
+    vc.pause_hotkey(True)
+    assert vc.hotkey is None and registered[-1] == "stop"
+    vc._start_hotkey()                                          # a reconfigure meanwhile: stays off
+    assert vc.hotkey is None
+    vc.pause_hotkey(False)
+    assert vc.hotkey is not None and registered[-1] == "Ctrl+Space"
+
+
 def test_setup_is_needed_until_completed(bridge):
     while True:
         msg = bridge.events.get(timeout=5)

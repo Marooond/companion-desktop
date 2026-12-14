@@ -61,6 +61,8 @@ class SettingsService:
         self.vault = vault or Vault.default()
         self._meter = None
         self._wake_stop: threading.Event | None = None
+        self._pause_lock = threading.Lock()
+        self._pause_timer: threading.Timer | None = None
 
     # ---------------------------------------------------------------- dispatch
     def call(self, method: str, params: dict, reply: Callable[[bool, Any], None]) -> None:
@@ -194,6 +196,25 @@ class SettingsService:
         if not is_free(canon):
             return {"ok": False, "combo": canon, "message": f"{canon} is already used by another app."}
         return {"ok": True, "combo": canon, "message": f"{canon} is free."}
+
+    HOTKEY_PAUSE_LIMIT_S = 30.0
+
+    def rpc_hotkeys_pause(self, on: bool) -> dict:
+        """While the page records a shortcut, let go of ours: Windows would otherwise swallow the keys
+        (and start listening). Taken back when recording stops, or after 30 s whatever happens."""
+        self._pause_hotkeys(bool(on))
+        return {"paused": bool(on)}
+
+    def _pause_hotkeys(self, on: bool) -> None:
+        with self._pause_lock:
+            if self._pause_timer:
+                self._pause_timer.cancel()
+                self._pause_timer = None
+            self.b.pause_hotkeys(on)
+            if on:
+                t = self._pause_timer = threading.Timer(self.HOTKEY_PAUSE_LIMIT_S, self._pause_hotkeys, (False,))
+                t.daemon = True
+                t.start()
 
     def rpc_complete_setup(self) -> dict:
         self.c.settings.update({"setup.completed": True}, source=SOURCE_SETTINGS_UI)
@@ -370,6 +391,7 @@ class SettingsService:
     def close(self) -> None:
         """The Settings window closed: let go of the mic and anything still listening."""
         self._stop_meter()
+        self._pause_hotkeys(False)
         if self._wake_stop:
             self._wake_stop.set()
         if self.b.voice:

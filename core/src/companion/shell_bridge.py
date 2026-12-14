@@ -67,6 +67,7 @@ class Bridge:
         self.voice = None
         self._want_voice = voice
         self.type_hotkey = None
+        self.hotkeys_paused = False
         self._stopped = threading.Event()
         self._ready = False
         self.settings_service = SettingsService(self)
@@ -139,8 +140,17 @@ class Bridge:
             self.type_hotkey.stop()
             self.type_hotkey.join()
             self.type_hotkey = None
-        if self._want_voice:
+        if self._want_voice and not self.hotkeys_paused:
             self._start_type_hotkey()
+
+    def pause_hotkeys(self, paused: bool) -> None:
+        """Settings is recording a shortcut: let go of ours so the keys reach it, then take them back."""
+        if paused == self.hotkeys_paused:
+            return
+        self.hotkeys_paused = paused
+        self.restart_type_hotkey()
+        if self.voice:
+            self.voice.pause_hotkey(paused)
 
     def submit_text(self, text: str) -> None:
         if self.voice:
