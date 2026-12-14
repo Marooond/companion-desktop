@@ -31,6 +31,7 @@ dependencies = [
     # the runtime for both the Piper voice and the speech detector, so keep it capped until that is fixed.
     "onnxruntime>=1.20,<1.22",
     "cryptography>=44",
+    "anthropic>=2.20.0",
 ]
 
 [project.scripts]
