@@ -153,6 +153,31 @@ class WindowsPlatform:
     def clipboard_text(self) -> str:
         return system.clipboard_text()
 
+    # -- web forms (UI Automation on the user's own browser)
+    def form_read(self, w: WindowInfo, with_options: bool = True):
+        from . import forms
+        return forms.read(w.hwnd, with_options)
+
+    def form_fill(self, w: WindowInfo, ref: str, text: str) -> bool:
+        from . import forms
+        return forms.fill(w.hwnd, ref, text)
+
+    def form_choose(self, w: WindowInfo, ref: str, option: str) -> bool:
+        from . import forms
+        return forms.choose(w.hwnd, ref, option)
+
+    def form_tick(self, w: WindowInfo, ref: str, on: bool) -> bool:
+        from . import forms
+        return forms.tick(w.hwnd, ref, on)
+
+    def form_press(self, w: WindowInfo, ref: str) -> bool:
+        from . import forms
+        return forms.press(w.hwnd, ref)
+
+    def window_jpeg(self, w: WindowInfo) -> bytes:
+        """A picture of one window, kept in memory (the Review card's 'screenshot of the filled form')."""
+        return system.capture_jpeg(win32.frame_rect(w.hwnd))
+
     def copy_image(self, path: Path) -> bool:
         return system.copy_image(path)
 
