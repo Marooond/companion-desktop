@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "assistant": { "name": "", "wake_phrases": [], "push_to_talk": "Ctrl+Space" },
+  "voice": { "tts_voice": "en_GB-voice-medium", "speed": 1.0, "pitch": 0, "speak_replies": true },
+  "orb": {
+    "style": "nebula",
+    "resting_colour": "#38E1FF",
+    "state_colours": { "thinking": "#A47CFF", "confirm": "#FFB547", "error": "#FF5C5C", "done": "#45F29A" },
+    "size_px": 64,
+    "position": "bottom-right",
+    "opacity": 0.95,
+    "animation": "full",
+    "shape_shift": true
+  },
+  "message_box": {
+    "style": "glass", "font": "Inter", "font_size": 14, "radius": 14,
+    "max_width": 380, "anchor": "beside-orb", "auto_hide_s": 6, "theme": "system"
+  },
+  "personality": { "preset": "calm", "verbosity": "brief", "address_as": "" },
+  "brain": {
+    "mode": "router-only",
+    "model": "claude-haiku-5-5",
+    "escalation_model": "claude-sonnet-5-5",
+    "allow_escalation": true,
+    "monthly_cap_gbp": null
+  },
+  "router": { "threshold": 0.85, "app_aliases": {}, "site_aliases": {} },
+  "apps": { "browser": "default", "search_url": "https://www.google.com/search?q={query}", "music": "spotify" },
+  "monitors": { "aliases": {}, "main": null },
+  "layouts": {},
+  "screenshots": { "folder": null },
+  "research": { "proof_screenshots": true, "strictness": "official+reference", "min_sources": 2 },
+  "performance": { "mode": "balanced", "launch_on_boot": true, "keep_stt_loaded": false },
+  "safety": { "money_threshold_gbp": 50, "bulk_limit": 10, "admin_commands": "ask", "confirm_method": "click" }
+}
