@@ -4,9 +4,9 @@ A desktop assistant for Windows that can do anything you can do with a keyboard 
 local router handles everyday commands instantly, with no network and no AI tokens. Claude handles
 only the requests that need real understanding.
 
-> **Status: Phase 5.** The local router, executor, voice, the floating orb, the setup wizard,
-> Settings and the Claude integration work, and it installs as a desktop app. Form filling and
-> Review cards are next (see [SPEC.md](SPEC.md)).
+> **Status: Phase 6.** The local router, executor, voice, the floating orb, the setup wizard,
+> Settings, the Claude integration, form filling and the Review & Confirm card work, and it
+> installs as a desktop app. Research mode is next (see [SPEC.md](SPEC.md)).
 
 ## What works now
 
@@ -32,6 +32,7 @@ Say these (press **Ctrl+Space** from any app) or type them (press **Alt+Shift+Sp
 | `put vs code on the left screen and chrome on the right one` | "it" and borrowed verbs work across steps. |
 | `open notepad and chrome side by side`, `open teams on my laptop screen and maximise it` | Opening and arranging together. |
 | `open discord and minimise everything else`, `open terminal, type git status and press enter` | Typed text keeps its capitals, commas and "and"s. |
+| `fill in this form`, `fill this in with my details`, `autofill this` | Fills the form in your browser with the details saved in Settings → Personal details, then shows the Review card. Nothing is sent until you click Confirm. |
 
 If any part of a multi-step command isn't understood, nothing runs and it tells you which part. With
 Claude switched on, Claude plans the whole thing instead.
@@ -81,8 +82,36 @@ Anything else goes to **Claude**, once you've added your own Anthropic API key i
   for hard requests. You can turn that off. A monthly spending cap in pounds stops it, with a
   warning at 80%.
 
-Not yet: emails, calendar, files, filling in forms, and anything that needs your OK on a Review
-card (sending, paying, deleting). Claude says so instead of trying. Those come in the next phase.
+- Forms with more to them: "sign me up for this, I'm in second year". Claude reads the form,
+  fills what you said and what your saved details answer (it never sees their values: it writes a
+  placeholder and the app fills the real value on your PC), asks once for anything required that
+  it has no answer for, then shows the Review card.
+
+Not yet: emails, calendar, files, payments and deleting. Claude says so instead of trying.
+
+### Filling in forms and the Review card
+
+Open the form in **Chrome or Edge** (any Chromium browser; Firefox isn't supported yet) and say
+"fill in this form". It reads the page through Windows' accessibility interface, so it doesn't type
+keystrokes or move your mouse, and sites see ordinary input.
+
+- It fills only fields your saved details clearly answer, and never writes over something that's
+  already there. **Passwords** are never filled or read (use your password manager), and card or
+  bank details are never filled (type them yourself).
+- Marketing boxes are left **unticked**. Terms, consent and declaration boxes are never ticked for
+  you: they're on the card for you to tick.
+- The **Review card** opens on top: every field with its value (personal ones masked, 👁 shows one
+  for a few seconds), where each came from (saved, you said, guessed ⚠), what still needs you, and
+  a screenshot of the filled form. **Edit** changes fields in place and shows the card again.
+- **Confirm** stays off for a second after the card appears and until everything required is
+  filled. Only a click on the card sends the form: not your voice, not Claude, not the page. While
+  the card is open, Enter and clicks in that page are refused, and if the page changes before you
+  confirm, you see the card again. A total over your money limit (Settings → Safety) needs the
+  button held. Esc or closing the card cancels; Ctrl+Enter confirms if you allow the hotkey in
+  Settings → Safety.
+- After it sends, it checks the page: a thank-you page means done, and a screenshot receipt is
+  saved to `%APPDATA%\Companion\receipts\`. If the site rejects a field, shows a CAPTCHA or
+  doesn't react, it says so and leaves it to you.
 
 ## Install and run
 
@@ -142,9 +171,12 @@ preview size and at the real overlay size.
   Manager, never in a file, and any usage costs go to your own Anthropic account. The spend shown
   in Settings is an estimate from token counts; the Anthropic Console has the exact bill. Without a
   key the app keeps working in router-only mode.
-- Sensitive actions (sending, submitting forms, paying, deleting, admin commands) will always show
-  a Review card. The code refuses to run them without your click, whatever Claude's plan says; the
-  prompt alone isn't trusted to stop them. Claude can't change locked settings either.
+- Sensitive actions (sending, submitting forms, paying, deleting, admin commands) always need a
+  Review card. The code refuses to run them without a click on the card, whatever Claude's plan
+  says; the prompt alone isn't trusted to stop them. Claude can't change locked settings either.
+- When Claude fills a form, it sees the form's labels and masked values (like `s•••@example.com`),
+  never your saved details. Every confirmed card is logged, masked, in
+  `%APPDATA%\Companion\confirmations.jsonl`, and receipts stay in the `receipts` folder there.
 
 ## Contributing
 
