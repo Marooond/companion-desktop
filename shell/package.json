@@ -1,0 +1,15 @@
+{
+  "name": "companion-shell",
+  "private": true,
+  "version": "0.3.0",
+  "description": "Floating orb overlay for the Companion desktop assistant",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build --no-bundle",
+    "tauri": "tauri",
+    "test": "node --test ui/state.test.js"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

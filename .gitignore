@@ -44,3 +44,9 @@ build/
 !core/src/companion/vault/
 !core/src/companion/macros/
 !core/tests/**/test_vault*.py
+
+# overlay shell (Tauri) build output
+shell/node_modules/
+shell/src-tauri/target/
+shell/src-tauri/gen/
+shell/ui/vendor/

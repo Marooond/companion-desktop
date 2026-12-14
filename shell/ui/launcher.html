@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Companion</title>
+<link rel="stylesheet" href="launcher.css">
+</head>
+<body data-theme="system">
+  <main class="panel" id="panel">
+    <div class="mark" id="mark" aria-hidden="true"><canvas id="orb-canvas"></canvas></div>
+
+    <form class="bar" id="bar" autocomplete="off">
+      <input id="input" type="text" spellcheck="false" maxlength="500"
+             placeholder="What can I help you with today?" aria-label="Ask or tell the assistant">
+      <button class="mic" id="mic" type="button" aria-label="Talk instead" title="Talk instead">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/>
+          <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+      </button>
+    </form>
+
+    <section class="results" id="results" role="status" aria-live="polite" hidden></section>
+  </main>
+
+  <script src="vendor/orb-engine.js"></script>
+  <script src="state.js"></script>
+  <script src="launcher.js"></script>
+</body>
+</html>

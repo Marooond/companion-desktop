@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Companion</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-corner="bottom-right" data-theme="system" data-style="glass">
+  <div class="stage">
+    <div class="orb" id="orb" role="button" tabindex="-1"
+         aria-label="Assistant. Click to talk, drag to move, right-click for options.">
+      <canvas id="orb-canvas" aria-hidden="true"></canvas>
+    </div>
+
+    <section class="box" id="box" role="status" aria-live="polite" hidden>
+      <button class="close" id="close" type="button" aria-label="Close">×</button>
+      <div class="lines" id="lines"></div>
+    </section>
+
+    <nav class="menu" id="menu" role="menu" aria-label="Assistant options" hidden>
+      <button type="button" role="menuitem" data-act="type">Type a command<kbd id="kbd-type"></kbd></button>
+      <button type="button" role="menuitem" data-act="talk">Talk<kbd id="kbd-talk"></kbd></button>
+      <button type="button" role="menuitemcheckbox" data-act="speak" id="menu-speak" aria-checked="true">Speak replies</button>
+      <button type="button" role="menuitem" data-act="undo">Undo last action</button>
+      <button type="button" role="menuitem" data-act="corner">Move back to the corner</button>
+      <hr>
+      <button type="button" role="menuitem" data-act="hide">Hide orb <small>(tray icon brings it back)</small></button>
+      <button type="button" role="menuitem" data-act="quit">Quit</button>
+    </nav>
+  </div>
+
+  <script src="vendor/orb-engine.js"></script>
+  <script src="state.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

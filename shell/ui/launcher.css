@@ -1,0 +1,108 @@
+/* The typing popup: the orb on top, the bar in the middle, results underneath. The window is
+   transparent and click-through outside these three. */
+
+:root {
+  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --width: 640px;
+  --fg: #ECEFF5;
+  --dim: #9AA3B5;
+  --placeholder: #8C95A8;
+  --bar-top: #232936;
+  --bar-bottom: #1B202B;
+  --panel: rgba(23, 28, 38, 0.96);
+  --edge: rgba(255, 255, 255, 0.12);
+  --accent: #38E1FF;
+  --ok: #45F29A; --warn: #FFB547; --bad: #FF7A7A;
+  --shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+}
+@media (prefers-color-scheme: light) {
+  body[data-theme="system"] {
+    --fg: #151A24; --dim: #586277; --placeholder: #7A8396; --bar-top: #FFFFFF; --bar-bottom: #F3F5F9;
+    --panel: rgba(255, 255, 255, 0.97); --edge: rgba(0, 0, 0, 0.12);
+    --ok: #0E8F55; --warn: #A8620A; --bad: #C23434; --shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  }
+}
+body[data-theme="light"] {
+  --fg: #151A24; --dim: #586277; --placeholder: #7A8396; --bar-top: #FFFFFF; --bar-bottom: #F3F5F9;
+  --panel: rgba(255, 255, 255, 0.97); --edge: rgba(0, 0, 0, 0.12);
+  --ok: #0E8F55; --warn: #A8620A; --bad: #C23434; --shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+}
+
+html, body {
+  margin: 0; height: 100%; overflow: hidden;
+  background: transparent;
+  font: 15px/1.45 var(--font);
+  color: var(--fg);
+}
+
+.panel {
+  width: var(--width);
+  margin: 0 auto;
+  padding-top: 6px;
+  display: flex; flex-direction: column; align-items: center;
+}
+
+/* ---------------------------------------------------------------- the orb, on top */
+.mark { width: 96px; height: 96px; display: grid; place-items: center; margin-bottom: 4px; }
+.mark canvas { width: 84px; height: 84px; }
+
+/* ---------------------------------------------------------------- the bar */
+.bar {
+  box-sizing: border-box;
+  width: 100%; height: 56px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 10px 0 22px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: linear-gradient(180deg, var(--bar-top), var(--bar-bottom));
+  box-shadow: var(--shadow);
+}
+.bar:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--edge)); }
+.bar input {
+  flex: 1; min-width: 0; height: 100%;
+  border: 0; outline: none; background: transparent;
+  color: var(--fg); caret-color: var(--accent);
+  font: 17px var(--font);
+}
+.bar input::placeholder { color: var(--placeholder); }
+
+.mic {
+  width: 38px; height: 38px; flex: none;
+  display: grid; place-items: center;
+  border: 0; border-radius: 10px;
+  background: transparent; color: var(--dim);
+  cursor: pointer;
+}
+.mic svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.mic:hover, .mic:focus-visible { background: rgba(127, 127, 127, 0.16); color: var(--fg); outline: none; }
+.mic.live { color: var(--accent); }
+
+/* ---------------------------------------------------------------- results, underneath */
+.results {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 248px;
+  overflow-y: auto;
+  margin-top: 8px;
+  padding: 12px 18px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  user-select: text;
+}
+.results[hidden] { display: none; }
+.results p { margin: 0; overflow-wrap: anywhere; }
+.results p + p { margin-top: 6px; }
+.results .you { color: var(--dim); }
+.results .reply { color: var(--fg); }
+.results .notice { color: var(--dim); font-size: 0.93em; }
+.results .status { color: var(--accent); font-size: 0.93em; animation: breathe 1.6s ease-in-out infinite; }
+.results .ok::before   { content: "✓ "; color: var(--ok); }
+.results .warn::before { content: "! "; color: var(--warn); font-weight: 600; }
+.results .bad::before  { content: "✕ "; color: var(--bad); }
+@keyframes breathe { 50% { opacity: 0.55; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .results .status { animation: none; }
+}
