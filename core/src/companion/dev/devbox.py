@@ -14,7 +14,7 @@ from ..app import Companion, Worker
 from ..keychain import effective_brain_mode
 
 BG, PANEL, FG, DIM, OK, WARN, BAD, ACCENT = (
-    "#0B0F17", "#141A26", "#E6EBF5", "#8792A8", "#45F29A", "#FFB547", "#FF5C5C", "#38E1FF")
+    "#0B0F17", "#141A26", "#E6EBF5", "#8792A8", "#45F29A", "#FFB547", "#E0393B", "#38E1FF")
 STATE_TEXT = {"idle": "Ready", "listening": "Listening…", "thinking": "Thinking…", "speaking": "Speaking…"}
 STATE_COLOUR = {"idle": DIM, "listening": ACCENT, "thinking": "#A47CFF", "speaking": ACCENT}
 

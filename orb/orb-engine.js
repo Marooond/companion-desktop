@@ -44,7 +44,7 @@
     max:      { particles: 1500, fps: 60, idleFps: 30, trails: true }
   };
 
-  var STATE_COLOURS = { thinking: '#A47CFF', confirm: '#FFB547', error: '#FF5C5C', done: '#45F29A' };
+  var STATE_COLOURS = { thinking: '#A47CFF', confirm: '#FFB547', error: '#E0393B', done: '#45F29A' };
   var SPIN = { idle: 0.25, listening: 0.6, thinking: 1.4, speaking: 0.5, confirm: 0.15, error: 0.05, done: 0.8 };
   // share of the previous frame kept per 1/30 s (motion trails)
   var TRAIL = { idle: 0.42, listening: 0.4, thinking: 0.7, speaking: 0.5, confirm: 0.35, error: 0.15, done: 0.55 };

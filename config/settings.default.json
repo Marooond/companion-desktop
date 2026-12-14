@@ -34,7 +34,7 @@
     "state_colours": {
       "thinking": "#A47CFF",
       "confirm": "#FFB547",
-      "error": "#FF5C5C",
+      "error": "#E0393B",
       "done": "#45F29A"
     },
     "size_px": 64,

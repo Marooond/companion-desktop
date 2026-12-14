@@ -35,14 +35,12 @@ test('shortcut capture waits for the main key and refuses plain keys', () => {
   assert.ok(M.comboFromKey(key('ArrowLeft', 'ArrowLeft', { ctrlKey: true })).error);
 });
 
-test('the SPEC defaults have one close pair: thinking and error', () => {
-  // SPEC H2 asks for clearly different brightness, but its own violet and red are equally bright
-  // (error also shakes, so motion tells them apart). Reported; warnings only cover your own changes.
-  const defaults = { thinking: '#A47CFF', confirm: '#FFB547', error: '#FF5C5C', done: '#45F29A' };
-  assert.deepStrictEqual(M.closeInBrightness(defaults), [{ a: 'thinking', b: 'error' }]);
-  assert.deepStrictEqual(M.closeInBrightness(defaults, defaults), []);
-  assert.deepStrictEqual(M.closeInBrightness({ ...defaults, confirm: '#FF5D5D' }, defaults),
-    [{ a: 'thinking', b: 'confirm' }, { a: 'confirm', b: 'error' }]);   // a red as bright as both
+test('the default state colours are all clearly different in brightness', () => {
+  // SPEC H2's red (#FF5C5C) was as bright as its violet; the default error red is darker (#E0393B)
+  const defaults = { thinking: '#A47CFF', confirm: '#FFB547', error: '#E0393B', done: '#45F29A' };
+  assert.deepStrictEqual(M.closeInBrightness(defaults), []);
+  assert.deepStrictEqual(M.closeInBrightness({ ...defaults, error: '#FF5C5C' }, defaults), [{ a: 'thinking', b: 'error' }]);
+  assert.deepStrictEqual(M.closeInBrightness({ ...defaults, confirm: '#A57DFF' }, defaults), [{ a: 'thinking', b: 'confirm' }]);
 });
 
 test('colours of similar brightness are flagged', () => {
