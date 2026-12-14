@@ -24,6 +24,8 @@ class Outcome:
     verified: bool = False
     detail: str = ""                      # longer text for the overlay / test box
     undo: UndoStep | None = field(default=None, repr=False)
+    chat: bool = False                    # an answer, not an action: nothing to verify
+    spoken: bool = False                  # already said while it streamed in
 
     @property
     def ok(self) -> bool:

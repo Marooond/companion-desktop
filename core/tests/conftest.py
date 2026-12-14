@@ -59,3 +59,10 @@ def catalog():
 @pytest.fixture
 def router(catalog):
     return Router(catalog, threshold=0.85)
+
+
+@pytest.fixture(autouse=True)
+def no_anthropic_calls(monkeypatch):
+    """Tests never reach Anthropic: checking a key in Settings answers 'ok' without a network call."""
+    import companion.brain.claude as claude
+    monkeypatch.setattr(claude, "check_key", lambda key, **kw: "ok")

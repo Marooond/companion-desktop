@@ -1,0 +1,324 @@
+"""Runs the steps of Claude's plans (prompts/tools.md) through the same actions the router uses, so
+every step is verified and undoable in the same way.
+
+The confirmation gate is checked by the executor before anything here runs: sensitive tools
+(sending, paying, deleting...) never reach this file without a Review-card token.
+"""
+
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from ..executor.actions import Actions, resolve_monitor
+from ..executor.outcome import REFUSED, Outcome, UndoStep, done, failed
+from ..router.catalog import Catalog, resolve_target
+from ..settings.schema import SettingError, validate
+from ..settings.store import LockedSettingError, is_locked
+
+SOURCE = "claude"
+
+# what Claude may change with settings.update (SPEC Part C §10); everything else is for Settings
+CLAUDE_WRITABLE = ("voice.", "orb.", "message_box.", "personality.", "apps.", "monitors.aliases",
+                   "assistant.name")
+
+SETTINGS_SECTIONS = ("assistant", "mic", "voice", "orb", "box", "personality", "brain", "monitors",
+                     "safety", "vault", "apps", "research", "performance")
+
+NOT_YET = ("browser.get_form", "browser.fill_field", "browser.click", "browser.get_dom", "browser.select",
+           "browser.upload_file", "browser.download", "browser.run_js", "browser.screenshot",
+           "email.", "calendar.", "file.", "shell.", "clipboard.", "memory.", "macro.", "vault.",
+           "password_manager.", "web.fetch", "web.capture_proof", "ui.review_card", "ui.show_card",
+           "app.install", "app.uninstall", "screen.read_text")
+
+# observation tools: their result goes back to Claude instead of being an action
+OBSERVE = frozenset({"screen.look"})
+
+
+@dataclass
+class StepResult:
+    outcome: Outcome
+    image_jpeg: bytes | None = None      # for screen.look
+
+
+class BadArgs(ValueError):
+    pass
+
+
+def _str(args: dict, key: str, required: bool = True) -> str | None:
+    v = args.get(key)
+    if v is None or (isinstance(v, str) and not v.strip()):
+        if required:
+            raise BadArgs(f"needs '{key}'")
+        return None
+    if not isinstance(v, (str, int, float)):
+        raise BadArgs(f"'{key}' should be text")
+    return str(v).strip()
+
+
+def _int(args: dict, key: str, lo: int, hi: int, required: bool = False) -> int | None:
+    v = args.get(key)
+    if v is None:
+        if required:
+            raise BadArgs(f"needs '{key}'")
+        return None
+    try:
+        n = int(round(float(v)))
+    except (TypeError, ValueError):
+        raise BadArgs(f"'{key}' should be a number") from None
+    return max(lo, min(hi, n))
+
+
+def _choice(args: dict, key: str, options: tuple[str, ...], default: str | None = None) -> str:
+    v = str(args.get(key) or default or "").strip().lower()
+    if v not in options:
+        raise BadArgs(f"'{key}' should be one of {', '.join(options)}")
+    return v
+
+
+class PlanTools:
+    def __init__(self, actions: Actions, settings, catalog: Callable[[], Catalog], *,
+                 undo_last: Callable[[], Outcome], on_event: Callable[[str, Any], None]):
+        self.a = actions
+        self.p = actions.p
+        self.settings = settings
+        self.catalog = catalog
+        self.undo_last = undo_last
+        self.on_event = on_event
+
+    @staticmethod
+    def not_available(tool: str) -> bool:
+        return any(tool == p or (p.endswith(".") and tool.startswith(p)) for p in NOT_YET)
+
+    def run(self, tool: str, args: dict) -> StepResult:
+        if self.not_available(tool):
+            return StepResult(failed(f"I can't do that yet ({tool} isn't available in this version)."))
+        handler = getattr(self, "t_" + tool.replace(".", "_"), None)
+        if handler is None:
+            return StepResult(failed(f"I don't have a tool called {tool}."))
+        try:
+            res = handler(dict(args or {}))
+        except BadArgs as exc:
+            return StepResult(failed(f"{tool} {exc}."))
+        return res if isinstance(res, StepResult) else StepResult(res)
+
+    # ------------------------------------------------------------------ apps & web
+    def _resolve_app(self, name: str):
+        targets = resolve_target(name, self.catalog())
+        return targets[0] if targets else None
+
+    def t_app_launch(self, args: dict) -> Outcome:
+        name = _str(args, "name")
+        t = self._resolve_app(name)
+        if t is None:
+            return failed(f"I couldn't find an app called {name}.")
+        if t.kind == "app":
+            return self.a.run("open_app", {"app": t.app.name})
+        url = t.url if t.kind == "url" else t.site.url
+        return self.a.run("open_site", {"url": url, "site": t.key,
+                                        "title_hint": "" if t.kind == "url" else t.site.title_hint})
+
+    def t_app_quit(self, args: dict) -> Outcome:
+        name = _str(args, "name")
+        t = self._resolve_app(name)
+        if t is None or t.kind != "app":
+            return failed(f"I couldn't find an app called {name}.")
+        return self.a.run("close", {"window": "app", "app": t.app.name})
+
+    def t_browser_open(self, args: dict) -> Outcome:
+        url = _str(args, "url")
+        if not url.lower().startswith(("http://", "https://")):
+            if "://" in url or " " in url or "." not in url:
+                return failed("That doesn't look like a web address.")
+            url = "https://" + url
+        return self.a.run("open_site", {"url": url, "site": url.split("/")[2], "title_hint": ""})
+
+    def t_web_search(self, args: dict) -> Outcome:
+        return self.a.run("quick_search", {"query": _str(args, "query")})
+
+    # ------------------------------------------------------------------ media
+    def t_media_play(self, args: dict) -> Outcome:
+        query = _str(args, "query")
+        where = str(args.get("where") or "").lower()
+        intent = {"youtube": "play_youtube", "spotify": "play_spotify"}.get(where, "play_default")
+        return self.a.run(intent, {"query": query})
+
+    def t_media_control(self, args: dict) -> Outcome:
+        action = _choice(args, "action", ("play", "pause", "next", "previous", "mute", "unmute"))
+        return self.a.run("media", {"action": action})
+
+    def t_media_volume(self, args: dict) -> Outcome:
+        level, change = _int(args, "level", 0, 100), _int(args, "change", -100, 100)
+        if level is not None:
+            return self.a.run("media", {"action": "volume_set", "level": level})
+        if change is not None:
+            return self.a.run("media", {"action": "volume_step", "delta": change})
+        raise BadArgs("needs 'level' or 'change'")
+
+    # ------------------------------------------------------------------ windows
+    def _window(self, args: dict) -> dict:
+        app = _str(args, "app", required=False)
+        if not app:
+            return {"window": "active"}
+        t = self._resolve_app(app)
+        if t is None or t.kind != "app":
+            raise BadArgs(f"couldn't find an app called {app}")
+        return {"window": "app", "app": t.app.name}
+
+    def t_window_focus(self, args: dict) -> Outcome:
+        return self.t_app_launch({"name": _str(args, "app")})
+
+    def t_window_move(self, args: dict) -> Outcome:
+        ref = _str(args, "monitor").lower()
+        aliases = self.settings.get("monitors.aliases") or {}
+        if ref not in ("main", "left", "right", "other", "current") and not ref.isdigit():
+            match = next((name for name in aliases if name.lower() == ref), None)
+            if match is None:
+                return failed(f"I don't know a monitor called {ref}.")
+            ref = "alias:" + match
+        return self.a.run("window_move", {"monitor": ref, **self._window(args)})
+
+    def t_window_snap(self, args: dict) -> Outcome:
+        pos = _choice(args, "position", ("left", "right", "top", "bottom", "top-left", "top-right",
+                                         "bottom-left", "bottom-right"))
+        return self.a.run("window_snap", {"mode": pos, **self._window(args)})
+
+    def t_window_split(self, args: dict) -> Outcome:
+        return self.a.run("window_snap", {"mode": "split"})
+
+    def t_window_state(self, args: dict) -> Outcome:
+        state = _choice(args, "state", ("minimise", "maximise", "restore"))
+        return self.a.run("window_state", {"state": state, **self._window(args)})
+
+    def t_window_show_desktop(self, args: dict) -> Outcome:
+        return self.a.run("window_state", {"state": "show_desktop"})
+
+    def t_window_close(self, args: dict) -> Outcome:
+        return self.a.run("close", self._window(args))
+
+    def t_window_layout(self, args: dict) -> Outcome:
+        action = _choice(args, "action", ("save", "restore"))
+        return self.a.run("layout", {"action": action, "name": _str(args, "name").lower()})
+
+    # ------------------------------------------------------------------ keyboard & mouse
+    def t_input_hotkey(self, args: dict) -> Outcome:
+        keys = args.get("keys")
+        if isinstance(keys, str):
+            keys = [k for k in keys.replace(" ", "").split("+") if k]
+        if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys):
+            raise BadArgs("needs 'keys' as a list, like [\"ctrl\", \"t\"]")
+        keys = [k.strip().lower() for k in keys]
+        fixes = {"control": "ctrl", "escape": "esc", "return": "enter", "windows": "win", "cmd": "win",
+                 "del": "delete", "pgup": "pageup", "pgdn": "pagedown", "arrowup": "up", "arrowdown": "down",
+                 "arrowleft": "left", "arrowright": "right"}
+        keys = [fixes.get(k, k) for k in keys]
+        try:
+            from ..platform.windows.win32 import vk_for
+            for k in keys:
+                vk_for(k)
+        except ImportError:
+            pass
+        except ValueError as exc:
+            raise BadArgs(str(exc)) from None
+        return self.a.run("input", {"action": "keys", "keys": keys, "label": "+".join(keys)})
+
+    def t_input_type(self, args: dict) -> Outcome:
+        text = args.get("text")
+        if not isinstance(text, str) or not text:
+            raise BadArgs("needs 'text'")
+        if "{{vault:" in text:
+            return failed("Filling in saved details comes with form filling, in the next update.")
+        return self.a.run("input", {"action": "type", "text": text[:5000]})
+
+    def t_input_click(self, args: dict) -> Outcome:
+        button = _choice(args, "button", ("left", "right"), default="left")
+        return self.a.run("input", {"action": "click", "button": button, "double": args.get("double") is True})
+
+    def t_input_scroll(self, args: dict) -> Outcome:
+        direction = _choice(args, "direction", ("up", "down", "left", "right"))
+        amount = _int(args, "amount", 1, 20) or 5
+        return self.a.run("input", {"action": "scroll", "direction": direction, "amount": amount})
+
+    # ------------------------------------------------------------------ system
+    def t_system_lock(self, args: dict) -> Outcome:
+        return self.a.run("system", {"action": "lock"})
+
+    def t_system_radio(self, args: dict) -> Outcome:
+        radio = _choice(args, "radio", ("wifi", "bluetooth"))
+        if not isinstance(args.get("on"), bool):
+            raise BadArgs("needs 'on' as true or false")
+        return self.a.run("system", {"action": "radio", "radio": radio, "on": args["on"]})
+
+    def t_system_brightness(self, args: dict) -> Outcome:
+        level, change = _int(args, "level", 0, 100), _int(args, "change", -100, 100)
+        if level is not None:
+            return self.a.run("system", {"action": "brightness_set", "level": level})
+        if change is not None:
+            return self.a.run("system", {"action": "brightness_step", "delta": change})
+        raise BadArgs("needs 'level' or 'change'")
+
+    def t_timer_start(self, args: dict) -> Outcome:
+        seconds = _int(args, "seconds", 1, 7 * 24 * 3600, required=True)
+        label = (_str(args, "label", required=False) or "Timer")[:80]
+        return self.a.run("timer", {"seconds": seconds, "label": label})
+
+    # ------------------------------------------------------------------ screen
+    def t_screen_capture(self, args: dict) -> Outcome:
+        target = _choice(args, "target", ("window", "monitor", "all"), default="monitor")
+        monitor = _str(args, "monitor", required=False)
+        return self.a.run("screenshot", {"target": target, "monitor": (monitor or "current").lower()})
+
+    def t_screen_look(self, args: dict) -> StepResult:
+        grab = getattr(self.p, "capture_jpeg", None)
+        if grab is None:
+            return StepResult(failed("I can't look at the screen here."))
+        ref = (_str(args, "monitor", required=False) or "current").lower()
+        active = self.p.active_window()
+        current = self.p.window_monitor(active) if active else self.p.cursor_monitor()
+        mon, err = resolve_monitor(ref, self.p.monitors(), current, self.settings)
+        if mon is None:
+            return StepResult(failed(err))
+        try:
+            jpeg = grab(mon.rect)
+        except Exception as exc:
+            return StepResult(failed("I couldn't take a look at the screen.", repr(exc)))
+        return StepResult(done("Looked at the screen.", verified=True), image_jpeg=jpeg)
+
+    # ------------------------------------------------------------------ settings & undo
+    def t_settings_update(self, args: dict) -> Outcome:
+        changes = args.get("changes")
+        if not isinstance(changes, dict) or not changes:
+            raise BadArgs("needs 'changes'")
+        for key in changes:
+            if is_locked(key) or not any(key == p.rstrip(".") or key.startswith(p) for p in CLAUDE_WRITABLE):
+                return Outcome(REFUSED, "That one's locked. Change it in Settings.", False, detail=f"{key} refused")
+        try:
+            clean = validate(changes, self.settings.get)
+            before = {k: self.settings.get(k) for k in clean}
+            self.settings.update(clean, source=SOURCE)
+        except (SettingError, LockedSettingError) as exc:
+            return failed(str(exc))
+        self.on_event("settings_changes", clean)
+
+        def undo():
+            self.settings.update(before, source=SOURCE)
+            self.on_event("settings_changes", before)
+            return done("Changed it back.")
+        return done("Done.", verified=all(self.settings.get(k) == v for k, v in clean.items()),
+                    undo=UndoStep("change the settings back", undo))
+
+    def t_ui_open_settings(self, args: dict) -> Outcome:
+        section = str(args.get("section") or "").strip().lower()
+        if section and section not in SETTINGS_SECTIONS:
+            section = ""
+        self.on_event("open_settings", section)
+        return done("Opening Settings.", verified=False)
+
+    def t_log_undo(self, args: dict) -> Outcome:
+        return self.undo_last()
+
+
+def image_block(jpeg: bytes) -> dict:
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                        "data": base64.standard_b64encode(jpeg).decode("ascii")}}
