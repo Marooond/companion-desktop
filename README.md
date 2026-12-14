@@ -28,6 +28,13 @@ Say these (press **Ctrl+Space** from any app) or type them (press **Alt+Shift+Sp
 | `be purple`, `talk faster` | Changes appearance and voice settings. |
 | `undo that` | Reverses the last action that can be undone. |
 | `open spotify, no, youtube`, `never mind`, `thanks` | Corrections mid-sentence and small talk. |
+| `open spotify, play some lofi and snap it to the left` | Several steps in one go, in order (up to 8), all on this PC. |
+| `put vs code on the left screen and chrome on the right one` | "it" and borrowed verbs work across steps. |
+| `open notepad and chrome side by side`, `open teams on my laptop screen and maximise it` | Opening and arranging together. |
+| `open discord and minimise everything else`, `open terminal, type git status and press enter` | Typed text keeps its capitals, commas and "and"s. |
+
+If any part of a multi-step command isn't understood, nothing runs and it tells you which part. With
+Claude switched on, Claude plans the whole thing instead.
 
 ## Using it
 
@@ -37,6 +44,8 @@ stays clickable: only the orb itself takes clicks.
 - **Talk:** press **Ctrl+Space** anywhere, or click the orb, and speak. It stops listening when you
   pause, answers out loud, then listens for about 4 more seconds so you can follow up ("and snap it
   left", "a bit louder") without pressing anything. Press Ctrl+Space again to cut it off.
+- Long instructions are fine: pause to think and carry on. If you stop mid-thought ("open spotify
+  and…", "move it to the…") it waits up to 3 seconds for the rest instead of acting on half of it.
 - **Type:** press **Alt+Shift+Space** (or click the tray icon). A search bar opens in the middle of
   the screen with the orb above it; replies appear underneath. Press Enter to send, ↑ for earlier
   commands, Esc to close. "This" still means the app you were in.
@@ -46,8 +55,13 @@ stays clickable: only the orb itself takes clicks.
   say…?"): answer yes or no.
 - The orb hides itself while a full-screen game, video or presentation is showing.
 - Speech recognition (faster-whisper), the voice (Piper) and speech detection (Silero) all run on
-  your PC. Nothing you say leaves it. The models (about 670 MB in Balanced mode) download the
-  first time you talk.
+  your PC, and your voice never leaves it. Only the text of requests the router can't handle goes
+  to Claude, and only if you've switched Claude on. The models (about 670 MB in Balanced mode)
+  download the first time you talk.
+- **With an NVIDIA graphics card**, install the GPU extra (`uv sync --extra gpu`, about 1.25 GB of
+  NVIDIA libraries) and speech recognition switches to the much more accurate large-v3-turbo model
+  on the graphics card (a further 1.6 GB download), at about a quarter of a second per command.
+  Settings → Performance shows which engine is in use. Eco mode keeps it on the processor.
 - **Settings** (orb menu or tray, and by itself the first time you start it as a short setup
   wizard): name and shortcuts, wake word, mic and speaker test, voice, the orb's look, the message
   box, personality, your API key, monitor names, safety, personal details for forms, apps,
@@ -77,6 +91,7 @@ Requirements: Windows 10/11, [uv](https://docs.astral.sh/uv/), [Node.js](https:/
 
 ```powershell
 uv sync                    # Python 3.12 environment for the assistant's core
+                           # (NVIDIA graphics card: uv sync --extra gpu, see "Using it")
 cd shell
 npm install                # once: the build tool for the orb
 npm run build              # builds the app (a few minutes the first time)
