@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .. import keychain
-from ..executor.outcome import DONE, FAILED, NEEDS_CLAUDE, REFUSED, Outcome, UndoStep, done, failed
+from ..executor.outcome import (DONE, FAILED, NEEDS_CLAUDE, NEEDS_CONFIRMATION, REFUSED, Outcome, UndoStep, done,
+                                failed)
 from ..router import RouteResult
 from . import context as ctxmod
 from .prompt import system_prompt, tools_reference
@@ -79,7 +80,8 @@ def describe_result(i: int, tool: str, res: StepResult) -> str:
     o = res.outcome
     flag = " (verified)" if o.verified and o.status == DONE else ""
     extra = f" [{o.detail}]" if o.detail and o.status != DONE else ""
-    return f"{i}. {tool} → {o.status}: {o.message}{flag}{extra}"
+    line = f"{i}. {tool} → {o.status}: {o.message}{flag}{extra}"
+    return line + ("\n" + res.observation if res.observation else "")
 
 
 def check_key(key: str, *, factory: Callable[[str], Any] | None = None) -> str:
@@ -216,9 +218,9 @@ class ClaudeBrain:
 
             if reply.status == "needs_clarification" or (not reply.plan and reply.status == "needs_observation"):
                 return self._finish(reply, results, [], undos, spoken, status=QUESTION)
-            if reply.status == "needs_confirmation":
-                return Outcome(REFUSED, "That needs your OK on a Review card, and those arrive in the next "
-                                        "update. I haven't done anything.", False,
+            if reply.status == "needs_confirmation" and not any(st.tool == "ui.review_card" for st in reply.plan):
+                return Outcome(REFUSED, "That needs your OK on a Review card, and so far I can only make those "
+                                        "for web forms. I haven't done anything.", False,
                                detail=plain_block(reply.display))
 
             # run the plan
@@ -231,14 +233,16 @@ class ClaudeBrain:
                     undos.append(res.outcome.undo)
                 if res.image_jpeg:
                     images.append(res.image_jpeg)
-                if res.outcome.status != DONE:
-                    break
+                if res.outcome.status != DONE or step.tool == "ui.review_card":
+                    break                       # after the card, everything waits for the user
             results += round_results
             if any(r.outcome.status == REFUSED for _, r in round_results):
                 # a safety stop (no Review-card token, a locked setting): never look for a way round it
                 return self._finish(reply, results, round_results, undos, spoken)
             step_failed = any(r.outcome.status != DONE for _, r in round_results)
-            wants_more = reply.status in ("needs_observation", "in_progress") or bool(images)
+            card_up = any(t == "ui.review_card" and r.outcome.status == DONE for t, r in round_results)
+            wants_more = not card_up and (reply.status in ("needs_observation", "in_progress") or bool(images)
+                                          or any(r.observation for _, r in round_results))
             if not (wants_more or (step_failed and not recovered)):
                 return self._finish(reply, results, round_results, undos, spoken)
             if step_failed:
@@ -276,6 +280,8 @@ class ClaudeBrain:
             st, message = last_fail.status, last_fail.message
         elif reply.status == "failed":
             st, message = FAILED, reply.text or "I couldn't do that."
+        elif any(t == "ui.review_card" and r.outcome.status == DONE for t, r in last_round):
+            st, message = NEEDS_CONFIRMATION, reply.text or "Check the card, then confirm."
         else:
             st = DONE
             message = reply.text or (actions[-1][1].outcome.message if actions else "Done.")

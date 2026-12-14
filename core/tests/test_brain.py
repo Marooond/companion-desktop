@@ -436,13 +436,13 @@ def test_hotkey_names_are_normalised(tools, plat):
     assert not tools.run_tool("input.hotkey", {"keys": ["ctrl", "notakey"]}).ok
 
 
-def test_typing_saved_details_waits_for_form_filling(tools, plat):
+def test_typing_saved_details_is_only_for_web_forms(tools, plat):
     out = tools.run_tool("input.type", {"text": "{{vault:home_address}}"})
-    assert out.status == FAILED and "form filling" in out.message
+    assert out.status == FAILED and "web forms" in out.message
     assert not any(c[0] == "type" for c in plat.calls)
 
 
-@pytest.mark.parametrize("tool", ["email.draft", "calendar.create_event", "browser.fill_field", "web.fetch",
+@pytest.mark.parametrize("tool", ["email.draft", "calendar.create_event", "browser.get_dom", "web.fetch",
                                   "file.move", "clipboard.set"])
 def test_tools_not_in_this_version_fail_clearly(tools, tool):
     out = tools.run_tool(tool, {})
@@ -509,3 +509,26 @@ def test_crossing_80_percent_of_the_cap_warns_once(make, router, settings, usage
     ask(ex, router, Q)
     notices = [d for k, d in events if k == "notice"]
     assert len(notices) == 1 and "£1 Claude limit" in notices[0]
+
+
+# ---------------------------------------------------------------- web forms (Phase 6)
+def test_claude_reads_a_form_fills_it_and_stops_at_the_card(make, router, plat):
+    import fakes
+    page = fakes.FakeBrowser(plat)
+    ex, client, _ = make([
+        reply("Reading the form.", status="needs_observation", plan=[("browser.get_form", {})]),
+        reply("Filling it in.", status="needs_confirmation", plan=[
+            ("browser.fill_field", {"field": "f1", "value": "{{vault:full_name}}"}),
+            ("browser.fill_field", {"field": "f4", "value": "2", "source": "said"}),
+            ("ui.review_card", {"submit": "Join"}),
+            ("browser.submit", {}),                         # never reached: the card ends the plan
+        ]),
+    ])
+    ex.actions.forms._vault = lambda: {"fields": {"full_name": "Sam Rivers"}, "custom": []}
+    out = ask(ex, router, "sign me up to this society, I'm in second year")
+    assert out.status == "needs_confirmation" and not out.verified
+    assert page.field("f1").value == "Sam Rivers" and page.field("f4").value == "2"
+    assert page.pressed == [] and ex.actions.forms.pending is not None
+    sent = json.dumps(client.calls)
+    assert "<page_data" in sent and "Sam Rivers" not in sent          # the saved value never goes to Claude
+    assert len(client.calls) == 2
