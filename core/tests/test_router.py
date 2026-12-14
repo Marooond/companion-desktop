@@ -5,12 +5,12 @@ import pytest
 from companion.router.text import normalise, parse_duration, parse_number, parse_percent
 
 
-def check(router, text, intent, **slots):
-    r = router.route(text)
-    assert r.is_action, f"{text!r} was handed off: {r.reason}"
-    assert r.intent == intent, f"{text!r} -> {r.intent} {r.slots}"
+def check(router, said, intent, **slots):
+    r = router.route(said)
+    assert r.is_action, f"{said!r} was handed off: {r.reason}"
+    assert r.intent == intent, f"{said!r} -> {r.intent} {r.slots}"
     for k, v in slots.items():
-        assert r.slots.get(k) == v, f"{text!r}: slot {k}={r.slots.get(k)!r}, expected {v!r}"
+        assert r.slots.get(k) == v, f"{said!r}: slot {k}={r.slots.get(k)!r}, expected {v!r}"
     assert r.confidence >= 0.85
     return r
 
@@ -67,7 +67,7 @@ def test_app_wins_over_site_with_same_name(router):
 
 
 @pytest.mark.parametrize("text", [
-    "open the thing from yesterday", "open chrome and spotify", "open my essay",
+    "open the thing from yesterday", "open my essay", "open chrome and the thing from yesterday",
 ])
 def test_open_unknown_or_compound_goes_to_claude(router, text):
     handoff(router, text)
@@ -100,7 +100,7 @@ def test_play_without_platform_uses_default_music_app(router):
 
 
 def test_play_with_extra_conditions_goes_to_claude(router):
-    handoff(router, "play lofi on youtube and then dim the screen")
+    handoff(router, "play lofi on youtube unless it's late")
     handoff(router, "play something on my phone")
 
 
@@ -180,7 +180,7 @@ def test_close_named_app(router):
     check(router, "quit spotify", "close", app="Spotify")
 
 
-@pytest.mark.parametrize("text", ["close all windows", "close everything", "close this tab"])
+@pytest.mark.parametrize("text", ["close all windows", "close everything"])
 def test_close_bulk_or_tabs_goes_to_claude(router, text):
     handoff(router, text)
 
@@ -319,3 +319,116 @@ def test_parse_duration_rejects_junk():
     assert parse_duration("ten bananas") is None
     assert parse_duration("tomorrow") is None
     assert parse_duration("10m") == 600
+
+
+# ---------------------------------------------------------------- window states (keyboard & mouse reach)
+@pytest.mark.parametrize("text,state", [
+    ("minimise this", "minimise"), ("minimize the window", "minimise"), ("minimise", "minimise"),
+    ("hide this", "minimise"), ("maximise it", "maximise"), ("make it bigger", "maximise"),
+    ("make this full screen", "maximise"), ("restore this", "restore"), ("make it smaller", "restore"),
+    ("shrink it down", "restore"), ("unmaximise this", "restore"), ("show desktop", "show_desktop"),
+    ("minimise everything", "show_desktop"), ("show the desktop", "show_desktop"),
+])
+def test_window_state(router, text, state):
+    check(router, text, "window_state", state=state)
+
+
+def test_window_state_named_app(router):
+    check(router, "minimise spotify", "window_state", state="minimise", window="app", app="Spotify")
+    check(router, "maximise vs code", "window_state", state="maximise", app="Visual Studio Code")
+
+
+@pytest.mark.parametrize("text,mode", [
+    ("put it in the left", "left"), ("put this on the right side", "right"),
+    ("snap it to the top left", "top-left"), ("put this in the bottom right corner", "bottom-right"),
+    ("move this to the upper right quarter", "top-right"), ("snap to the top", "top"),
+    ("left half", "left"), ("put it on the bottom half of the screen", "bottom"),
+])
+def test_snap_positions(router, text, mode):
+    check(router, text, "window_snap", mode=mode)
+
+
+def test_move_to_the_left_still_means_left_monitor(router):
+    check(router, "move it to the left", "window_move", monitor="left")
+
+
+# ---------------------------------------------------------------- keyboard & mouse input
+@pytest.mark.parametrize("text,keys", [
+    ("press control c", ["ctrl", "c"]), ("press ctrl+shift+t", ["ctrl", "shift", "t"]),
+    ("press alt f4", ["alt", "f4"]), ("hit enter", ["enter"]), ("press the escape key", ["esc"]),
+    ("press the windows key", ["win"]), ("press page down", ["pagedown"]), ("press f 5", ["f5"]),
+    ("press control and z", ["ctrl", "z"]), ("press delete", ["delete"]),
+    ("copy that", ["ctrl", "c"]), ("paste", ["ctrl", "v"]), ("select all", ["ctrl", "a"]),
+    ("save", ["ctrl", "s"]), ("new tab", ["ctrl", "t"]), ("close this tab", ["ctrl", "w"]),
+    ("reopen the last tab", ["ctrl", "shift", "t"]), ("refresh the page", ["f5"]),
+    ("go back", ["alt", "left"]), ("alt tab", ["alt", "tab"]), ("switch windows", ["alt", "tab"]),
+    ("zoom in", ["ctrl", "plus"]), ("redo", ["ctrl", "y"]),
+])
+def test_key_presses(router, text, keys):
+    check(router, text, "input", action="keys", keys=keys)
+
+
+def test_go_back_a_song_is_still_media(router):
+    check(router, "go back a song", "media", action="previous")
+
+
+def test_save_layout_is_not_ctrl_s(router):
+    check(router, "save this layout as gaming", "layout", action="save")
+
+
+def test_typing(router):
+    check(router, "type hello world", "input", action="type", text="hello world")
+    check(router, "type out see you at 5", "input", action="type", text="see you at 5")
+    handoff(router, "type my address")
+    handoff(router, "type my password")
+
+
+def test_unknown_key_goes_to_claude(router):
+    handoff(router, "press the big red button")
+    handoff(router, "press control c v")
+
+
+@pytest.mark.parametrize("text,slots", [
+    ("scroll down", {"action": "scroll", "direction": "down", "amount": 5}),
+    ("scroll up a bit", {"action": "scroll", "direction": "up", "amount": 3}),
+    ("scroll down a lot", {"action": "scroll", "direction": "down", "amount": 15}),
+    ("scroll down ten", {"action": "scroll", "direction": "down", "amount": 10}),
+    ("click", {"action": "click", "button": "left", "double": False}),
+    ("double click", {"action": "click", "double": True}),
+    ("right click here", {"action": "click", "button": "right"}),
+])
+def test_scroll_and_click(router, text, slots):
+    check(router, text, "input", **slots)
+
+
+def test_click_on_named_thing_goes_to_claude(router):
+    handoff(router, "click the blue submit button")
+
+
+# ---------------------------------------------------------------- sequences
+def test_minimise_and_put_on_left(router):
+    r = check(router, "minimise the screen and put it in the left so i can have partial view", "sequence")
+    steps = r.slots["steps"]
+    assert [s["intent"] for s in steps] == ["window_state", "window_snap"]
+    assert steps[0]["slots"]["state"] == "restore"   # un-maximise, don't hide it
+    assert steps[1]["slots"]["mode"] == "left"
+
+
+def test_open_two_things(router):
+    r = check(router, "open chrome and spotify", "sequence")
+    assert [s["slots"].get("app") for s in r.slots["steps"]] == ["Google Chrome", "Spotify"]
+
+
+def test_sequence_of_three(router):
+    r = check(router, "open spotify, move it to the other monitor and then maximise it", "sequence")
+    assert [s["intent"] for s in r.slots["steps"]] == ["open_app", "window_move", "window_state"]
+
+
+def test_play_then_other_action(router):
+    r = check(router, "play lofi on youtube and then dim the screen", "sequence")
+    assert r.slots["steps"][0]["intent"] == "play_youtube"
+
+
+def test_sequence_with_unknown_part_goes_to_claude(router):
+    handoff(router, "open spotify and make me a sandwich")
+    handoff(router, "minimise this and email tom")

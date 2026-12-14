@@ -1,0 +1,493 @@
+"""One handler per router intent. Each returns an Outcome, verified where possible, with an undo step
+where the action can be reversed (SPEC Part C §6 tiers: "just do it" / "do it + offer undo")."""
+
+from __future__ import annotations
+
+import threading
+import time
+import urllib.parse
+from typing import Any, Callable
+
+from ..platform.base import Monitor, Rect, WindowInfo
+from ..router.text import format_duration
+from ..settings import Settings
+from .outcome import FAILED, NEEDS_ATTENTION, Outcome, UndoStep, done, failed
+
+SOURCE = "router"
+
+
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, v))
+
+
+def resolve_monitor(ref: str, monitors: list[Monitor], current: Monitor | None,
+                    settings: Settings) -> tuple[Monitor | None, str]:
+    if not monitors:
+        return None, "I can't see any monitors."
+    ordered = sorted(monitors, key=lambda m: (m.rect.left, m.rect.top))
+    if ref == "current":
+        return current or ordered[0], ""
+    if ref == "main":
+        dev = settings.get("monitors.main")
+        for m in monitors:
+            if dev and m.device == dev:
+                return m, ""
+        return next((m for m in monitors if m.primary), ordered[0]), ""
+    if len(monitors) == 1:
+        return None, "You only have one monitor connected."
+    if ref == "left":
+        return ordered[0], ""
+    if ref == "right":
+        return ordered[-1], ""
+    if ref == "other":
+        if len(monitors) == 2 and current is not None:
+            return next(m for m in monitors if m.device != current.device), ""
+        return None, f"You have {len(monitors)} monitors. Which one?"
+    if ref.isdigit():
+        i = int(ref) - 1
+        if 0 <= i < len(ordered):
+            return ordered[i], ""
+        return None, f"You only have {len(monitors)} monitors."
+    if ref.startswith("alias:"):
+        dev = (settings.get("monitors.aliases") or {}).get(ref[6:])
+        for m in monitors:
+            if m.device == dev:
+                return m, ""
+        return None, f"I don't know which monitor '{ref[6:]}' is any more."
+    return None, "I don't know that monitor."
+
+
+class Timers:
+    def __init__(self, notify: Callable[[str, str], None], on_fire: Callable[[str], None] | None = None):
+        self._notify = notify
+        self._on_fire = on_fire
+        self._timers: dict[int, threading.Timer] = {}
+        self._next = 1
+        self._lock = threading.Lock()
+
+    def start(self, seconds: int, label: str) -> int:
+        with self._lock:
+            tid = self._next
+            self._next += 1
+
+        def fire():
+            with self._lock:
+                self._timers.pop(tid, None)
+            self._notify("Timer" if label == "Timer" else "Reminder", label if label != "Timer" else "Time's up.")
+            if self._on_fire:
+                self._on_fire(label)
+
+        t = threading.Timer(seconds, fire)
+        t.daemon = True
+        with self._lock:
+            self._timers[tid] = t
+        t.start()
+        return tid
+
+    def cancel(self, tid: int) -> bool:
+        with self._lock:
+            t = self._timers.pop(tid, None)
+        if t is None:
+            return False
+        t.cancel()
+        return True
+
+
+class Actions:
+    def __init__(self, platform: Any, settings: Settings, on_event: Callable[[str, str], None] | None = None):
+        self.p = platform
+        self.settings = settings
+        self.on_event = on_event or (lambda kind, text: None)
+        self.timers = Timers(platform.notify, lambda label: self.on_event("timer", label))
+        self.context_window: WindowInfo | None = None   # "it" inside a sequence
+
+    # ------------------------------------------------------------------ dispatch
+    def run(self, intent: str, slots: dict) -> Outcome:
+        handler = getattr(self, "do_" + intent, None)
+        if handler is None:
+            return failed(f"I don't know how to do '{intent}' yet.")
+        return handler(**slots)
+
+    # ------------------------------------------------------------------ helpers
+    def _target(self, window: str = "active", app: str | None = None) -> tuple[list[WindowInfo], str]:
+        if window == "app" and app:
+            wins = self.p.find_app_windows(app)
+            return wins, "" if wins else f"{app} isn't open."
+        if self.context_window is not None and self.p.window_exists(self.context_window):
+            return [self.context_window], ""
+        win = self.p.active_window()
+        return ([win], "") if win else ([], "I can't tell which window you mean.")
+
+    def _restore_placements(self, saved: list[tuple[WindowInfo, Any]], what: str) -> Outcome:
+        ok = all(self.p.set_placement(w, pl) for w, pl in saved if self.p.window_exists(w))
+        return done(f"Put {what} back.") if ok else failed(f"Couldn't put {what} back.")
+
+    @staticmethod
+    def _label(win: WindowInfo) -> str:
+        return win.app_name or (win.title[:40] if win.title else "the window")
+
+    # ------------------------------------------------------------------ apps & sites
+    def do_open_app(self, app: str) -> Outcome:
+        wins = self.p.find_app_windows(app)
+        if wins:
+            previous = self.p.active_window()
+            if not self.p.focus(wins[0]):
+                return failed(f"{app} is open but I couldn't bring it to the front.")
+            self.context_window = wins[0]
+            undo = UndoStep(f"switch back from {app}",
+                            lambda: done("Switched back.") if previous and self.p.focus(previous)
+                            else failed("Couldn't switch back."))
+            return done(f"Switched to {app}.", undo=undo)
+        win = self.p.launch_app(app)
+        if win is None:
+            return Outcome("done", f"Started {app}, but I couldn't see its window yet.", verified=False)
+        self.context_window = win
+
+        def undo_open():
+            state = self.p.close_window(win)
+            return done(f"Closed {app}.") if state == "closed" else Outcome(
+                NEEDS_ATTENTION, f"{app} is asking something before it closes.", False)
+        return done(f"Opened {app}.", undo=UndoStep(f"close {app}", undo_open))
+
+    def do_open_site(self, url: str, site: str = "", title_hint: str = "") -> Outcome:
+        win = self.p.open_url(url, title_hint)
+        name = site.title() if site and "." not in site else (site or url)
+        if win is None:
+            return Outcome("done", f"Opened {name}, but I couldn't confirm the page loaded.", verified=False)
+        self.context_window = win
+        undo = UndoStep(f"close the {name} tab",
+                        lambda: done("Closed the tab.") if self.p.close_tab(win, title_hint)
+                        else failed("That tab isn't in front any more, so I left it."))
+        return done(f"Opened {name}.", undo=undo)
+
+    def _play(self, flow: Callable[[str], Any], query: str, where: str) -> Outcome:
+        res = flow(query)
+        if not res.ok:
+            return Outcome(FAILED, res.message, False, res.detail)
+        if res.window:
+            self.context_window = res.window
+
+        def undo():
+            st = self.p.media_command("pause")
+            return done("Paused it.") if st.status == "paused" else failed("Couldn't pause it.")
+        return Outcome("done", res.message, res.verified, res.detail, UndoStep(f"stop playing on {where}", undo))
+
+    def do_play_youtube(self, query: str) -> Outcome:
+        return self._play(self.p.play_youtube, query, "YouTube")
+
+    def do_play_spotify(self, query: str) -> Outcome:
+        return self._play(self.p.play_spotify, query, "Spotify")
+
+    def do_play_default(self, query: str) -> Outcome:
+        music = (self.settings.get("apps.music") or "spotify").lower()
+        if music == "youtube":
+            return self.do_play_youtube(query)
+        return self.do_play_spotify(query)
+
+    def do_quick_search(self, query: str) -> Outcome:
+        template = self.settings.get("apps.search_url") or "https://www.google.com/search?q={query}"
+        url = template.replace("{query}", urllib.parse.quote_plus(query))
+        win = self.p.open_url(url, "")
+        if win is None:
+            return Outcome("done", "Searched, but I couldn't confirm the page loaded.", verified=False)
+        self.context_window = win
+        undo = UndoStep("close the search tab",
+                        lambda: done("Closed the tab.") if self.p.close_tab(win, "")
+                        else failed("That tab isn't in front any more, so I left it."))
+        return done(f"Searching for {query}.", undo=undo)
+
+    # ------------------------------------------------------------------ media
+    def do_media(self, action: str, level: int | None = None, delta: int | None = None) -> Outcome:
+        if action in ("play", "pause", "next", "previous"):
+            before = self.p.media_state()
+            after = self.p.media_command(action)
+            words = {"play": "Playing.", "pause": "Paused.", "next": "Skipped.", "previous": "Went back."}
+            if action == "play":
+                verified = after.status == "playing"
+            elif action == "pause":
+                verified = after.status == "paused"
+            else:
+                verified = after.status != "none"
+            if after.status == "none" and before.status == "none":
+                return Outcome("done", f"Sent {action}, but no media app answered.", False)
+            inverse = {"play": "pause", "pause": "play", "next": "previous", "previous": "next"}[action]
+            undo = UndoStep(f"{inverse} the media",
+                            lambda: (self.p.media_command(inverse), done("Done."))[1])
+            return Outcome("done", words[action], verified, undo=undo)
+
+        vol, muted = self.p.get_volume()
+        if action in ("mute", "unmute"):
+            want = action == "mute"
+            self.p.set_mute(want)
+            ok = self.p.get_volume()[1] == want
+            undo = UndoStep("restore mute", lambda: (self.p.set_mute(muted), done("Sound restored." if not muted else "Muted again."))[1])
+            return Outcome("done", "Muted." if want else "Unmuted.", ok, undo=undo)
+        if action == "volume_set":
+            new = int(_clamp(level or 0, 0, 100))
+        elif action == "volume_step":
+            new = int(_clamp(vol + (delta or 0), 0, 100))
+        else:
+            return failed(f"Unknown media action {action}.")
+        self.p.set_volume(new)
+        if muted and new > 0:
+            self.p.set_mute(False)
+        now, _ = self.p.get_volume()
+
+        def undo_volume():
+            self.p.set_volume(vol)
+            self.p.set_mute(muted)
+            return done(f"Volume back to {vol}.")
+        return Outcome("done", f"Volume {now}.", abs(now - new) <= 1, undo=UndoStep("restore the volume", undo_volume))
+
+    # ------------------------------------------------------------------ timers
+    def do_timer(self, seconds: int, label: str = "Timer") -> Outcome:
+        tid = self.timers.start(seconds, label)
+        nice = format_duration(seconds)
+        msg = f"Timer set for {nice}." if label == "Timer" else f"I'll remind you in {nice}."
+        undo = UndoStep("cancel the timer",
+                        lambda: done("Timer cancelled.") if self.timers.cancel(tid) else failed("That timer already went off."))
+        return done(msg, undo=undo)
+
+    # ------------------------------------------------------------------ screenshots
+    def do_screenshot(self, target: str, monitor: str | None = None) -> Outcome:
+        if target == "window":
+            wins, err = self._target()
+            if not wins:
+                return failed(err)
+            rect = self.p.window_rect(wins[0])
+            what = self._label(wins[0])
+        elif target == "all":
+            mons = self.p.monitors()
+            rect = Rect(min(m.rect.left for m in mons), min(m.rect.top for m in mons),
+                        max(m.rect.right for m in mons), max(m.rect.bottom for m in mons))
+            what = "all screens"
+        else:
+            current = None
+            if monitor in ("current", "other"):
+                active = self.p.active_window()
+                current = self.p.window_monitor(active) if active else self.p.cursor_monitor()
+            mon, err = resolve_monitor(monitor or "current", self.p.monitors(), current, self.settings)
+            if mon is None:
+                return failed(err)
+            rect, what = mon.rect, "that monitor"
+        path = self.p.capture(rect)
+        copied = self.p.copy_image(path)
+        undo = UndoStep("bin the screenshot",
+                        lambda: done("Moved it to the Recycle Bin.") if self.p.recycle(path) else failed("Couldn't remove it."))
+        msg = "Screenshot saved and copied." if copied else "Screenshot saved."
+        return done(msg, verified=path.exists(), undo=undo, detail=f"{what} → {path}")
+
+    # ------------------------------------------------------------------ system
+    def do_system(self, action: str, **kw) -> Outcome:
+        if action == "lock":
+            self.p.lock()
+            return done("Locking.", verified=False)
+        if action == "radio":
+            kind, on = kw["radio"], kw["on"]
+            name = "Wi-Fi" if kind == "wifi" else "Bluetooth"
+            before = self.p.get_radio(kind)
+            if before is None:
+                return failed(f"I can't find a {name} radio.")
+            if before == on:
+                return done(f"{name} is already {'on' if on else 'off'}.")
+            ok = self.p.set_radio(kind, on)
+            undo = UndoStep(f"turn {name} back {'off' if on else 'on'}",
+                            lambda: done(f"{name} back {'off' if on else 'on'}.") if self.p.set_radio(kind, before)
+                            else failed(f"Couldn't switch {name} back."))
+            if not ok:
+                return failed(f"Windows didn't let me switch {name} {'on' if on else 'off'}.")
+            return done(f"{name} {'on' if on else 'off'}.", undo=undo)
+        if action in ("brightness_set", "brightness_step"):
+            before = self.p.get_brightness()
+            if not before:
+                return failed("I can't control brightness on these screens.")
+            if action == "brightness_set":
+                target = [int(_clamp(kw["level"], 0, 100))] * len(before)
+            else:
+                target = [int(_clamp(b + kw["delta"], 0, 100)) for b in before]
+            self.p.set_brightness(target)
+            after = self.p.get_brightness()
+            undo = UndoStep("restore brightness",
+                            lambda: (self.p.set_brightness(before), done("Brightness restored."))[1])
+            return Outcome("done", f"Brightness {target[0]}.", after[:1] == target[:1], undo=undo)
+        return failed(f"Unknown system action {action}.")
+
+    # ------------------------------------------------------------------ windows
+    def do_window_move(self, monitor: str, window: str = "active", app: str | None = None) -> Outcome:
+        wins, err = self._target(window, app)
+        if not wins:
+            return failed(err)
+        win = wins[0]
+        current = self.p.window_monitor(win)
+        target, err = resolve_monitor(monitor, self.p.monitors(), current, self.settings)
+        if target is None:
+            return failed(err)
+        placement = self.p.get_placement(win)
+        if not self.p.move_to_monitor(win, target):
+            return failed(f"Couldn't move {self._label(win)}.")
+        self.context_window = win
+        moved = self.p.window_monitor(win)
+        verified = moved is not None and moved.device == target.device
+        label = self._label(win)
+        return Outcome("done", f"Moved {label}.", verified,
+                       undo=UndoStep(f"move {label} back", lambda: self._restore_placements([(win, placement)], label)))
+
+    def do_window_snap(self, mode: str, window: str = "active", app: str | None = None) -> Outcome:
+        if mode == "split":
+            wins = self.p.recent_windows(2)
+            if len(wins) < 2:
+                return failed("I need two open windows to split the screen.")
+            mon = self.p.window_monitor(wins[0])
+            saved = [(w, self.p.get_placement(w)) for w in wins]
+            ok = self.p.snap(wins[0], mon, "left") and self.p.snap(wins[1], mon, "right")
+            if not ok:
+                return failed("Couldn't split the screen.")
+            return done(f"Split {self._label(wins[0])} and {self._label(wins[1])}.",
+                        undo=UndoStep("unsplit", lambda: self._restore_placements(saved, "both windows")))
+        wins, err = self._target(window, app)
+        if not wins:
+            return failed(err)
+        win = wins[0]
+        mon = self.p.window_monitor(win)
+        placement = self.p.get_placement(win)
+        if not self.p.snap(win, mon, mode):
+            return failed(f"Couldn't snap {self._label(win)}.")
+        self.context_window = win
+        label = self._label(win)
+        return done(f"Snapped {label} {mode.replace('-', ' ')}.",
+                    undo=UndoStep(f"put {label} back", lambda: self._restore_placements([(win, placement)], label)))
+
+    def do_window_state(self, state: str, window: str = "active", app: str | None = None) -> Outcome:
+        if state == "show_desktop":
+            self.p.show_desktop()
+            return done("Showing the desktop.", verified=False,
+                        undo=UndoStep("bring the windows back", lambda: (self.p.show_desktop(), done("Windows back."))[1]))
+        wins, err = self._target(window, app)
+        if not wins:
+            return failed(err)
+        win = wins[0]
+        placement = self.p.get_placement(win)
+        if not self.p.set_window_state(win, state):
+            return failed(f"Couldn't {state} {self._label(win)}.")
+        self.context_window = win
+        label = self._label(win)
+        words = {"minimise": "Minimised", "maximise": "Maximised", "restore": "Restored"}
+        return done(f"{words.get(state, state)} {label}.",
+                    undo=UndoStep(f"put {label} back", lambda: self._restore_placements([(win, placement)], label)))
+
+    def do_close(self, window: str = "active", app: str | None = None) -> Outcome:
+        wins, err = self._target(window, app)
+        if not wins:
+            return failed(err)
+        label = app or self._label(wins[0])
+        exes = {w.exe for w in wins if w.exe}
+        results = [self.p.close_window(w) for w in wins]
+        self.context_window = None
+        if "prompting" in results:
+            return Outcome(NEEDS_ATTENTION, f"{label} is asking about unsaved changes. Over to you.", False)
+        if any(r != "closed" for r in results):
+            return failed(f"{label} didn't close.")
+
+        def reopen():
+            if app and self.p.launch_app(app):
+                return done(f"Reopened {app}.", detail="Unsaved work or tabs may not come back.")
+            if exes and all(self.p.relaunch(e) for e in exes):
+                return done(f"Reopened {label}.", verified=False)
+            return failed(f"Couldn't reopen {label}.")
+        return done(f"Closed {label}.", undo=UndoStep(f"reopen {label}", reopen))
+
+    # ------------------------------------------------------------------ layouts
+    def do_layout(self, action: str, name: str) -> Outcome:
+        key = f"layouts.{name}"
+        if action == "save":
+            entries = self.p.snapshot_layout()
+            if not entries:
+                return failed("There are no windows to save.")
+            previous = self.settings.update({key: entries}, source=SOURCE)[key]
+            self.on_event("settings", "layouts")
+            undo = UndoStep(f"forget the {name} layout",
+                            lambda: (self.settings.update({key: previous}, source=SOURCE),
+                                     self.on_event("settings", "layouts"), done("Layout change undone."))[2])
+            return done(f"Saved the {name} layout ({len(entries)} windows).", undo=undo)
+        entries = self.settings.get(key)
+        if not entries:
+            return failed(f"There's no layout called {name}.")
+        res = self.p.restore_layout(entries)
+        moved, launched, missing = res["moved"], res["launched"], res["missing"]
+
+        def undo():
+            for w in launched:
+                self.p.close_window(w)
+            return self._restore_placements(moved, "the windows")
+        msg = f"{name.title()} layout ready."
+        if missing:
+            msg += f" Couldn't find {', '.join(missing)}."
+        return Outcome("done", msg, not missing, undo=UndoStep(f"undo the {name} layout", undo))
+
+    # ------------------------------------------------------------------ keyboard & mouse
+    def do_input(self, action: str, **kw) -> Outcome:
+        if action == "click":
+            ok = self.p.click(kw.get("button", "left"), kw.get("double", False))
+            return done("Clicked.", verified=False) if ok else failed("Couldn't click.")
+        wins, err = self._target()
+        if not wins:
+            return failed(err)
+        win = wins[0]
+        if action == "keys":
+            ok = self.p.send_keys(kw["keys"], win)
+            desc = kw.get("label") or "+".join(kw["keys"])
+            return done(f"Pressed {desc}.", verified=False) if ok else failed(
+                f"Couldn't get {self._label(win)} in front to press {desc}.")
+        if action == "type":
+            ok = self.p.type_text(kw["text"], win)
+            return done("Typed it.", verified=False) if ok else failed(
+                f"Couldn't get {self._label(win)} in front to type.")
+        if action == "scroll":
+            ok = self.p.scroll(kw["direction"], kw.get("amount", 5), win)
+            return done("Scrolled.", verified=False) if ok else failed("Couldn't scroll.")
+        return failed(f"Unknown input action {action}.")
+
+    # ------------------------------------------------------------------ settings by voice
+    def do_persona_simple(self, key: str, value: Any = None, delta: float | None = None,
+                          colour_name: str | None = None) -> Outcome:
+        old = self.settings.get(key)
+        if delta is not None:
+            value = round(_clamp((old or 1.0) + delta, 0.5, 2.0), 2)
+            msg = "Okay, talking faster." if delta > 0 else "Okay, talking slower."
+            if value == old:
+                return done("That's as far as it goes.")
+        else:
+            msg = f"Okay, I'm {colour_name} now." if colour_name else "Done."
+        self.settings.update({key: value}, source=SOURCE)
+        self.on_event("settings", key)
+        undo = UndoStep("change it back",
+                        lambda: (self.settings.update({key: old}, source=SOURCE), self.on_event("settings", key),
+                                 done("Changed it back."))[2])
+        return done(msg, verified=self.settings.get(key) == value, undo=undo)
+
+    # ------------------------------------------------------------------ sequences
+    def do_sequence(self, steps: list[dict]) -> Outcome:
+        self.context_window = None
+        outcomes: list[Outcome] = []
+        try:
+            for step in steps:
+                out = self.run(step["intent"], step["slots"])
+                outcomes.append(out)
+                if out.status != "done":
+                    break
+                time.sleep(0.15)  # let the UI settle between steps
+        finally:
+            self.context_window = None
+        undos = [o.undo for o in outcomes if o.undo]
+
+        def undo_all():
+            results = [u.run() for u in reversed(undos)]
+            bad = [r for r in results if not r.ok]
+            return done("Undid all of that.") if not bad else failed(bad[0].message)
+        last = outcomes[-1]
+        message = " ".join(o.message for o in outcomes)
+        verified = all(o.verified for o in outcomes)
+        undo = UndoStep("undo those steps", undo_all) if undos else None
+        if last.status != "done":
+            return Outcome(last.status, message, False, last.detail, undo)
+        return Outcome("done", message, verified, undo=undo)

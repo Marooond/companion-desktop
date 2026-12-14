@@ -12,7 +12,7 @@ from typing import Callable
 
 from .aliases import COLOURS, NAME_ALIASES
 from .catalog import Catalog, Target, clean_name, resolve_simple, resolve_target
-from .text import normalise, parse_duration, parse_percent
+from .text import normalise, parse_duration, parse_number, parse_percent
 
 ACTION = "action"
 HANDOFF = "handoff"
@@ -64,6 +64,77 @@ def _fm(pattern: str, text: str) -> re.Match | None:
 
 
 THIS = r"(?:this|it|that|this window|the window|this app|current window)"
+
+PERSONAL = re.compile(r"\bmy (address|email|e-mail|name|full name|phone|number|postcode|password|card|details|"
+                      r"student id|date of birth|dob|passport)\b")
+
+# spoken shortcut -> keys (full-sentence match)
+SHORTCUTS: list[tuple[str, list[str]]] = [
+    (r"copy( (that|this|it|the text))?", ["ctrl", "c"]),
+    (r"paste( (it|that|this|here))?", ["ctrl", "v"]),
+    (r"cut( (that|this|it))?", ["ctrl", "x"]),
+    (r"select (all|everything)( the text)?", ["ctrl", "a"]),
+    (r"save( (it|this|that|the file|my work|the document))?", ["ctrl", "s"]),
+    (r"redo( (that|it))?", ["ctrl", "y"]),
+    (r"(open )?(a )?new tab", ["ctrl", "t"]),
+    (r"(open )?(a )?new window", ["ctrl", "n"]),
+    (r"close (this|the|that|current) tab", ["ctrl", "w"]),
+    (r"(reopen|restore|bring back) (the |that )?(last |closed |last closed )?tab", ["ctrl", "shift", "t"]),
+    (r"(refresh|reload)( (the page|this page|this|it|the tab))?", ["f5"]),
+    (r"go back( a page| one page)?|back a page|previous page", ["alt", "left"]),
+    (r"go forward( a page| one page)?|forward a page|next page", ["alt", "right"]),
+    (r"(next|switch) tab|go to the next tab", ["ctrl", "tab"]),
+    (r"(previous|last) tab|go to the previous tab", ["ctrl", "shift", "tab"]),
+    (r"(switch|change) (window|windows|apps?)|alt tab|next window|"
+     r"(switch|go) (back )?to the (last|other|previous) (window|app)", ["alt", "tab"]),
+    (r"zoom in", ["ctrl", "plus"]),
+    (r"zoom out", ["ctrl", "minus"]),
+    (r"reset (the )?zoom", ["ctrl", "0"]),
+    (r"find( (on|in) (the |this )?page)?", ["ctrl", "f"]),
+    (r"print( (this|it|the page))?", ["ctrl", "p"]),
+]
+
+_MULTI_KEYS = {
+    "page up": "pageup", "page down": "pagedown", "print screen": "printscreen", "caps lock": "capslock",
+    "space bar": "space", "back space": "backspace", "up arrow": "up", "down arrow": "down",
+    "left arrow": "left", "right arrow": "right", "arrow up": "up", "arrow down": "down",
+    "arrow left": "left", "arrow right": "right", "windows key": "win", "full stop": "period",
+}
+_KEYS = {
+    "control": "ctrl", "ctrl": "ctrl", "shift": "shift", "alt": "alt", "windows": "win", "window": "win",
+    "win": "win", "super": "win", "enter": "enter", "return": "enter", "escape": "esc", "esc": "esc",
+    "tab": "tab", "space": "space", "spacebar": "space", "backspace": "backspace", "delete": "delete",
+    "del": "delete", "insert": "insert", "home": "home", "end": "end", "pageup": "pageup",
+    "pagedown": "pagedown", "up": "up", "down": "down", "left": "left", "right": "right",
+    "printscreen": "printscreen", "screenshot": "printscreen", "capslock": "capslock", "plus": "plus",
+    "minus": "minus", "comma": "comma", "period": "period", "dot": "period", "slash": "slash",
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+    "seven": "7", "eight": "8", "nine": "9",
+}
+MODIFIERS = {"ctrl", "shift", "alt", "win"}
+
+
+def parse_keys(phrase: str) -> list[str] | None:
+    """'control shift t', 'ctrl+c', 'alt f4', 'the windows key' -> ['ctrl','shift','t'] ... or None."""
+    p = " " + phrase.lower().replace("+", " ").replace("-", " ") + " "
+    p = re.sub(r"\b(and|the|key|keys|button)\b", " ", p)
+    p = re.sub(r"\bf (\d{1,2})\b", r"f\1", p)
+    for multi, single in _MULTI_KEYS.items():
+        p = re.sub(rf"\b{multi}\b", single, p)
+    keys: list[str] = []
+    for tok in p.split():
+        if tok in _KEYS:
+            keys.append(_KEYS[tok])
+        elif re.fullmatch(r"[a-z0-9]", tok) or re.fullmatch(r"f([1-9]|1[0-2])", tok):
+            keys.append(tok)
+        else:
+            return None
+    if not keys or len(keys) > 4:
+        return None
+    mains = [k for k in keys if k not in MODIFIERS]
+    if len(mains) > 1:
+        return None
+    return keys
 MONITOR_WORDS = r"(?:monitor|screen|display)"
 
 
@@ -73,13 +144,23 @@ class Router:
         self.threshold = threshold
         self._matchers: list[Callable[[str], RouteResult | None]] = [
             self._undo, self._media, self._timer, self._screenshot, self._system, self._persona,
-            self._snap, self._move, self._close, self._layout, self._play, self._search, self._open,
+            self._layout, self._window_state, self._snap, self._move, self._close, self._input,
+            self._play, self._search, self._open,
         ]
 
     # ------------------------------------------------------------------ public
     def route(self, text: str) -> RouteResult:
         clean, is_question = normalise(text)
+        # "…so I can see both" explains why; it doesn't change what to do
+        clean = re.sub(r"\s+so (that )?(i|we) (can|could)\b.*$", "", clean).strip()
         result = self._route_clean(clean, is_question)
+        if result.kind == HANDOFF and result.reason not in ("question", "sensitive request", "empty"):
+            # commas separate steps too ("open spotify, move it left and maximise it")
+            split_text = normalise(text.replace(",", " and then "))[0]
+            split_text = re.sub(r"\s+so (that )?(i|we) (can|could)\b.*$", "", split_text).strip()
+            seq = self._sequence(split_text)
+            if seq is not None:
+                result = seq
         result.text, result.normalised = text, clean
         if result.kind == ACTION and result.confidence < self.threshold:
             result.kind = HANDOFF
@@ -102,6 +183,32 @@ class Router:
             if r is not None:
                 return r
         return _handoff("no matching command")
+
+    # ------------------------------------------------------------------ sequences
+    def _sequence(self, t: str) -> RouteResult | None:
+        """'minimise this and put it on the left' -> two steps. Every part must be a confident match."""
+        parts = [p for p in re.split(r"\s*(?:,\s*)?\b(?:and then|then|and)\b\s*|\s*,\s*", t) if p]
+        if not 2 <= len(parts) <= 4:
+            return None
+        steps: list[RouteResult] = []
+        for i, part in enumerate(parts):
+            r = self._route_clean(part, False)
+            if (r.kind != ACTION or r.confidence < self.threshold) and i > 0:
+                # "open spotify and youtube": borrow the verb from the previous part
+                verb = re.match(r"^(open|launch|start|close|quit|go to|minimi[sz]e|maximi[sz]e)\b", parts[i - 1])
+                if verb:
+                    r = self._route_clean(f"{verb.group(0)} {part}", False)
+            if r.kind != ACTION or r.confidence < self.threshold or r.intent in ("undo", "sequence"):
+                return None
+            steps.append(r)
+        # "minimise it and put it on the left" means un-maximise, not hide it
+        for i, st in enumerate(steps[:-1]):
+            nxt = steps[i + 1]
+            if (st.intent == "window_state" and st.slots.get("state") == "minimise"
+                    and nxt.intent in ("window_snap", "window_move")):
+                st.slots["state"] = "restore"
+        return _act("sequence", min(s.confidence for s in steps),
+                    steps=[{"intent": s.intent, "slots": s.slots} for s in steps])
 
     # ------------------------------------------------------------------ helpers
     def _pick(self, targets: list[Target], what: str) -> RouteResult | Target:
@@ -253,22 +360,66 @@ class Router:
                         colour_name=m["colour"])
         return None
 
+    def _window_target(self, what: str | None):
+        """None/'this'/'the screen' -> active window; otherwise an installed app name."""
+        w = (what or "").strip()
+        if not w or _fm(THIS, w) or w in ("the screen", "this screen", "the app", "the program", "screen"):
+            return {"window": "active"}
+        picked = self._pick(resolve_target(w, self.catalog), "app")
+        if isinstance(picked, RouteResult):
+            return picked
+        if picked.kind != "app":
+            return _handoff("can only do that to app windows")
+        return {"window": "app", "app": picked.app.name, "_score": picked.score}
+
+    def _window_state(self, t: str):
+        if _fm(r"show (the |my )?desktop|go to (the )?desktop|minimi[sz]e (everything|all( (the |my )?windows)?)|"
+               r"hide (all|everything)( (the |my )?windows)?", t):
+            return _act("window_state", state="show_desktop")
+        for state, pattern in (
+            ("minimise", r"(minimi[sz]e|hide)( (?P<what>.+?))?"),
+            ("maximise", r"(maximi[sz]e|full ?screen|make (?P<what>it|this|that) (full ?screen|bigger|big|full size))"
+                         r"( (?P<what2>.+?))?"),
+            ("restore", r"(restore|unmaximi[sz]e|un ?minimi[sz]e|shrink|make (it|this|that)( a (bit|little))? smaller|"
+                        r"bring (it|this|that) back( up)?|exit full ?screen)( (?P<what>.+?))?( down)?"),
+        ):
+            m = _fm(pattern, t)
+            if m:
+                what = m.groupdict().get("what2") or m.groupdict().get("what")
+                if state == "maximise" and m.groupdict().get("what") and not m.groupdict().get("what2"):
+                    what = None
+                target = self._window_target(what)
+                if isinstance(target, RouteResult):
+                    return target
+                score = target.pop("_score", 1.0)
+                return _act("window_state", score, state=state, **target)
+        return None
+
     def _snap(self, t: str):
         if _fm(r"split( the)? screen( (these|those|the|my)( last)? two( windows)?)?|split (these|those) two"
                r"( windows)?|(put )?(these|those) two side by side|side by side", t):
             return _act("window_snap", mode="split")
-        m = (_fm(rf"snap( {THIS})?( to)?( the)? (?P<side>left|right)( half| side)?", t)
-             or _fm(rf"(move|put) {THIS} (to|on) the (?P<side>left|right) (half|side)( of the screen)?", t))
+        pos = (r"(?P<pos>(top|bottom|upper|lower) (left|right)|left|right|top|bottom)"
+               r"(?P<part> half| side| corner| quarter| part)?( of the screen)?")
+        m = (_fm(rf"snap( {THIS})?( to| into| in| on)?( the)? {pos}", t)
+             or _fm(rf"(move|put|place|stick|drag|send) {THIS}( over)? (?P<prep>to|on|in|into|onto) the {pos}", t)
+             or _fm(rf"{pos} (half|side|corner|quarter)", t))
         if m:
-            return _act("window_snap", mode=m["side"], window="active")
-        m = _fm(r"snap (?P<app>.+?)( to)?( the)? (?P<side>left|right)( half| side)?", t)
+            p = m["pos"].replace("upper", "top").replace("lower", "bottom").replace(" ", "-")
+            prep = m.groupdict().get("prep")
+            # "move it to the left" alone means the left monitor; "in the left"/"left half"/corners mean snapping
+            if prep == "to" and not m["part"] and p in ("left", "right") and not t.startswith("snap"):
+                return None
+            return _act("window_snap", mode=p, window="active")
+        m = _fm(rf"snap (?P<app>.+?)( to| into)?( the)? {pos}", t)
         if m:
             picked = self._pick(resolve_target(m["app"], self.catalog), "app")
             if isinstance(picked, RouteResult):
                 return picked
             if picked.kind != "app":
                 return _handoff("can only snap app windows")
-            return _act("window_snap", picked.score, mode=m["side"], window="app", app=picked.app.name)
+            p = m["pos"].replace("upper", "top").replace("lower", "bottom").replace(" ", "-")
+            return _act("window_snap", picked.score, mode=p, window="app", app=picked.app.name)
         return None
 
     def _monitor_ref(self, phrase: str) -> str | None:
@@ -314,7 +465,7 @@ class Router:
         if re.search(r"\b(all|everything|every)\b", what):
             return _handoff("bulk close")
         if re.search(r"\btabs?\b", what):
-            return _handoff("tab handling")
+            return None  # "close this tab" is a keyboard shortcut (see _input)
         if _fm(THIS, what):
             return _act("close", window="active")
         picked = self._pick(resolve_target(what, self.catalog), "app")
@@ -343,6 +494,37 @@ class Router:
             return _act("layout", hits[0][1], action="restore", name=hits[0][0])
         if re.search(r"\b(mode|layout|setup)$", t):
             return _handoff(f"no saved layout called '{name}'", intent="layout", name=name)
+        return None
+
+    def _input(self, t: str):
+        for pattern, keys in SHORTCUTS:
+            if _fm(pattern, t):
+                return _act("input", action="keys", keys=keys, label=t)
+        m = _fm(r"(press|hit|tap|push)( the)? (?P<keys>.+?)( key| keys| button)?", t)
+        if m:
+            keys = parse_keys(m["keys"])
+            if keys is None:
+                return _handoff("unknown key")
+            return _act("input", action="keys", keys=keys, label=m["keys"])
+        m = _fm(r"type( out| in)? (?P<text>.+)", t)
+        if m:
+            if PERSONAL.search(m["text"]):
+                return _handoff("personal details come from the vault")
+            return _act("input", action="type", text=m["text"])
+        m = _fm(r"scroll (?P<dir>up|down|left|right)( (a (?P<size>bit|little|lot)|more|(?P<n>\w+)( times)?))?", t)
+        if m:
+            amount = {"bit": 3, "little": 3, "lot": 15}.get(m["size"] or "", 5)
+            if m["n"]:
+                n = parse_number(m["n"])
+                if n is None:
+                    return _handoff("unclear scroll amount")
+                amount = int(n)
+            return _act("input", action="scroll", direction=m["dir"], amount=amount)
+        m = _fm(r"(?P<kind>left |right |double |middle )?click( (here|that|it|this|there))?|(?P<k2>double|right) click", t)
+        if m:
+            kind = (m["kind"] or m["k2"] or "left").strip()
+            return _act("input", action="click", button="right" if kind == "right" else
+                        "middle" if kind == "middle" else "left", double=kind == "double")
         return None
 
     def _platform(self, phrase: str) -> tuple[str | None, float]:
