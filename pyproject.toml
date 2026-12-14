@@ -30,6 +30,7 @@ dependencies = [
     # onnxruntime 1.22+ spends ~8.7 s in its import on this kind of machine (1.21 takes 0.4 s); it is
     # the runtime for both the Piper voice and the speech detector, so keep it capped until that is fixed.
     "onnxruntime>=1.20,<1.22",
+    "cryptography>=44",
 ]
 
 [project.scripts]

@@ -23,7 +23,10 @@
     "stt_min_confidence": 0.35,
     "end_silence_ms": 800,
     "follow_up_s": 4,
-    "input_device": null
+    "input_device": null,
+    "output_device": null,
+    "mic_sensitivity": 0.5,
+    "text_only": false
   },
   "orb": {
     "style": "nebula",
@@ -39,7 +42,8 @@
     "free_position": null,
     "opacity": 0.95,
     "animation": "full",
-    "shape_shift": true
+    "shape_shift": true,
+    "follow_cursor_monitor": false
   },
   "message_box": {
     "style": "glass",
@@ -54,7 +58,8 @@
   "personality": {
     "preset": "calm",
     "verbosity": "brief",
-    "address_as": ""
+    "address_as": "",
+    "custom": ""
   },
   "brain": {
     "mode": "router-only",
@@ -96,5 +101,8 @@
     "bulk_limit": 10,
     "admin_commands": "ask",
     "confirm_method": "click"
+  },
+  "setup": {
+    "completed": false
   }
 }

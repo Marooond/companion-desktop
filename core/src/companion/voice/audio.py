@@ -19,18 +19,50 @@ class MicError(RuntimeError):
 
 
 def list_input_devices() -> list[str]:
+    return list_devices("input")
+
+
+def list_devices(kind: str = "input") -> list[str]:
+    """Device names for Settings, once each. Windows lists every device under several audio APIs;
+    the WASAPI names are the full ones (the MME names are cut off at 31 characters)."""
     import sounddevice as sd
-    return [d["name"] for d in sd.query_devices() if d["max_input_channels"] > 0]
+    key = "max_input_channels" if kind == "input" else "max_output_channels"
+    devices = sd.query_devices()
+    apis = sd.query_hostapis()
+    wasapi = next((i for i, a in enumerate(apis) if "WASAPI" in a["name"]), None)
+    pick = [d for d in devices if d[key] > 0 and (wasapi is None or d["hostapi"] == wasapi)]
+    if not pick:
+        pick = [d for d in devices if d[key] > 0]
+    seen, out = set(), []
+    for d in pick:
+        if d["name"] not in seen:
+            seen.add(d["name"])
+            out.append(d["name"])
+    return out
 
 
-def _find_device(name: str | None):
+def _find_device(name: str | None, kind: str = "input"):
     if not name:
         return None
     import sounddevice as sd
-    for i, d in enumerate(sd.query_devices()):
-        if d["max_input_channels"] > 0 and name.lower() in d["name"].lower():
+    key = "max_input_channels" if kind == "input" else "max_output_channels"
+    devices = list(enumerate(sd.query_devices()))
+    for i, d in devices:                       # the exact name first, then a partial match
+        if d[key] > 0 and d["name"].lower() == name.lower():
+            return i
+    for i, d in devices:
+        if d[key] > 0 and (name.lower() in d["name"].lower() or d["name"].lower() in name.lower()):
             return i
     return None  # saved device unplugged: fall back to the default
+
+
+def gate(sensitivity: float | None) -> tuple[float, float, float]:
+    """Mic sensitivity (0 = only clear, close speech .. 1 = picks up quiet, distant speech) ->
+    (quietest level that can count as speech, speech-start probability, speech-end probability)."""
+    s = 0.5 if sensitivity is None else max(0.0, min(1.0, float(sensitivity)))
+    min_rms = MIN_RMS * 4 ** (1 - 2 * s)            # 0.008 .. 0.002 .. 0.0005
+    start = SPEECH_PROB + (0.5 - s) * 0.3           # 0.65 .. 0.5 .. 0.35
+    return min_rms, start, start - (SPEECH_PROB - SILENCE_PROB)
 
 
 class _Resampler:
@@ -95,10 +127,51 @@ SILENCE_PROB = 0.35    # and as silence below this (hysteresis avoids flicker)
 MIN_RMS = 0.002        # quieter than this is silence whatever the model says
 
 
+class MicMeter:
+    """Settings' live meter: opens the chosen mic and reports its loudness (RMS, 0..1) about
+    20 times a second until stopped, or after `limit` seconds, whichever comes first."""
+
+    def __init__(self, device: str | None, on_rms: Callable[[float], None], limit: float = 60.0):
+        self.device, self.on_rms, self.limit = device, on_rms, limit
+        self._stop = threading.Event()
+        self.error: str | None = None
+        self._thread = threading.Thread(target=self._run, name="mic-meter", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    @property
+    def running(self) -> bool:
+        return self._thread.is_alive() and not self._stop.is_set()
+
+    def _run(self) -> None:
+        import sounddevice as sd
+        try:
+            dev = _find_device(self.device)
+            rate = int(sd.query_devices(dev, "input")["default_samplerate"])
+            block = int(rate * 0.05)
+            t0 = time.monotonic()
+            with sd.RawInputStream(samplerate=rate, channels=1, dtype="int16", blocksize=block, device=dev) as s:
+                while not self._stop.is_set() and time.monotonic() - t0 < self.limit:
+                    data, _ = s.read(block)
+                    x = np.frombuffer(bytes(data), dtype=np.int16).astype(np.float32) / 32768
+                    self.on_rms(float(np.sqrt(np.mean(x * x))) if len(x) else 0.0)
+        except Exception as exc:
+            self.error = f"Couldn't open that microphone: {exc}"
+        finally:
+            self.on_rms(0.0)
+            self._stop.set()
+
+
 class Recorder:
-    def __init__(self, device: str | None = None, on_level: Callable[[float], None] | None = None):
+    def __init__(self, device: str | None = None, on_level: Callable[[float], None] | None = None,
+                 sensitivity: float | None = None):
         self.device = device
         self.on_level = on_level or (lambda level: None)
+        self.min_rms, self.speech_prob, self.silence_prob = gate(sensitivity)
 
     @staticmethod
     def warm_up() -> None:
@@ -145,8 +218,8 @@ class Recorder:
                         raw = frame.tobytes()
                         rms = float(np.sqrt(np.mean((frame.astype(np.float32) / 32768) ** 2)))
                         self.on_level(min(1.0, rms * 8))
-                        prob = float(vad.predict(frame)) if rms >= MIN_RMS else 0.0
-                        voiced = prob >= (SILENCE_PROB if started else SPEECH_PROB)
+                        prob = float(vad.predict(frame)) if rms >= self.min_rms else 0.0
+                        voiced = prob >= (self.silence_prob if started else self.speech_prob)
                         recent.append(voiced)
                         if not started:
                             preroll.append(raw)

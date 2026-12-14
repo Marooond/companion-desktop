@@ -30,6 +30,23 @@ def speakable(text: str, limit: int = 240) -> str:
     return t
 
 
+def pitch_factor(semitones) -> float:
+    try:
+        st = max(-4, min(4, int(semitones or 0)))
+    except (TypeError, ValueError):
+        st = 0
+    return 2 ** (st / 12)
+
+
+def shift_pitch(audio: np.ndarray, factor: float) -> np.ndarray:
+    """Resample by 1/factor: shorter and higher when factor > 1. (Paired with a matching
+    slow-down at synthesis, so the speed stays as chosen.)"""
+    if abs(factor - 1) < 1e-3 or len(audio) < 2:
+        return audio
+    n = max(1, int(round(len(audio) / factor)))
+    return np.interp(np.linspace(0, len(audio) - 1, n), np.arange(len(audio)), audio).astype(np.float32)
+
+
 class Speaker:
     def __init__(self, settings: Settings, models_dir: Path,
                  on_level: Callable[[float], None] | None = None,
@@ -43,7 +60,7 @@ class Speaker:
         self._load_lock = threading.Lock()
         self._last_used = 0.0
         self._watchdog: threading.Thread | None = None
-        self._q: queue.Queue[str | None] = queue.Queue()
+        self._q: queue.Queue[tuple[str, dict | None] | None] = queue.Queue()
         self._stop = threading.Event()
         self._speaking = threading.Event()
         self._done = threading.Event()
@@ -59,11 +76,17 @@ class Speaker:
     def speak(self, text: str) -> None:
         """Say it (replacing anything still queued). Returns immediately."""
         text = speakable(text)
-        if not text:
+        if not text or self.settings.get("voice.text_only"):
             return
         self.stop()
         self._done.clear()
-        self._q.put(text)
+        self._q.put((text, None))
+
+    def preview(self, text: str, voice: str, speed: float, pitch: int, volume: float) -> None:
+        """Settings' play button: say `text` with these choices, without saving them."""
+        self.stop()
+        self._done.clear()
+        self._q.put((text, {"voice": voice, "speed": speed, "pitch": pitch, "volume": volume}))
 
     def stop(self) -> None:
         while not self._q.empty():
@@ -87,8 +110,8 @@ class Speaker:
         except Exception:
             pass
 
-    def ensure_voice(self):
-        name = self.settings.get("voice.tts_voice") or "en_GB-cori-medium"
+    def ensure_voice(self, name: str | None = None):
+        name = name or self.settings.get("voice.tts_voice") or "en_GB-cori-medium"
         self._last_used = time.monotonic()
         with self._load_lock:
             if self._voice is not None and self._voice_name == name:
@@ -131,12 +154,12 @@ class Speaker:
     # ---------------------------------------------------------------- worker
     def _run(self) -> None:
         while True:
-            text = self._q.get()
-            if text is None:
+            item = self._q.get()
+            if item is None:
                 return
             self._stop.clear()
             try:
-                self._say(text)
+                self._say(*item)
             except Exception:
                 pass  # a voice problem must never take the assistant down
             finally:
@@ -146,24 +169,30 @@ class Speaker:
                 if self._q.empty():
                     self._done.set()
 
-    def _say(self, text: str) -> None:
+    def _say(self, text: str, opts: dict | None = None) -> None:
         import sounddevice as sd
         from piper import SynthesisConfig
 
-        voice = self.ensure_voice()
-        speed = float(self.settings.get("voice.speed") or 1.0)
-        volume = float(self.settings.get("voice.volume") or 1.0)
-        cfg = SynthesisConfig(length_scale=1.0 / max(0.5, min(2.0, speed)), volume=volume)
+        from .audio import _find_device
+
+        get = (lambda k, d: opts.get(k, d)) if opts else (lambda k, d: self.settings.get(f"voice.{k}", d))
+        voice = self.ensure_voice(opts.get("voice") if opts else None)
+        speed = float(get("speed", 1.0) or 1.0)
+        volume = float(get("volume", 1.0) if get("volume", 1.0) is not None else 1.0)
+        shift = pitch_factor(get("pitch", 0))
+        # pitch: synthesise slower by the shift, then squeeze it back to length (raises the pitch)
+        cfg = SynthesisConfig(length_scale=shift / max(0.5, min(2.0, speed)), volume=volume)
         rate = voice.config.sample_rate
         block = int(rate * BLOCK_SECONDS)
-        with sd.OutputStream(samplerate=rate, channels=1, dtype="float32") as out:
+        device = _find_device(self.settings.get("voice.output_device"), "output")
+        with sd.OutputStream(samplerate=rate, channels=1, dtype="float32", device=device) as out:
             for chunk in voice.synthesize(text, syn_config=cfg):   # one sentence at a time
                 if self._stop.is_set():
                     return
                 if not self._speaking.is_set():
                     self._speaking.set()
                     self.on_state(True)
-                audio = chunk.audio_float_array.astype(np.float32)
+                audio = shift_pitch(chunk.audio_float_array.astype(np.float32), shift)
                 for i in range(0, len(audio), block):
                     if self._stop.is_set():
                         return

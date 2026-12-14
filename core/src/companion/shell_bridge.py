@@ -1,9 +1,13 @@
 """The core as a background process for the overlay shell (Tauri).
 
 The shell starts `companion core` and talks to it with one JSON object per line:
-  shell -> core  {"cmd": ...}   hello, sync, text, talk, stop_speaking, undo, set {changes}, quit
+  shell -> core  {"cmd": ...}   hello, sync, text, talk, stop_speaking, undo, set {changes}, quit,
+                                rpc {id, method, params}, settings_closed
   core -> shell  {"ev": ...}    ready, apps, state, level, transcript, routed, outcome, notice, timer,
-                                settings, type, error
+                                settings, type, error, reply {id, ok, result|error}
+The shell adds "from": <window label> to every message, and delivers an event that has "to" only to
+that window. `rpc` (Settings' requests, including locked settings) is accepted only from the
+Settings window.
 When the shell goes away its end of stdin closes and the core exits.
 """
 
@@ -11,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import sys
 import threading
 from typing import Any, Callable
@@ -18,6 +23,9 @@ from typing import Any, Callable
 from .app import Companion, Worker
 from .keychain import effective_brain_mode
 from .router import RouteResult
+from .settings_service import SettingsService
+
+SETTINGS_WINDOW = "settings"
 
 # intent -> orb shape while it runs (SPEC Part H3); "check" is shown by the shell once verified
 SHAPES = {"media": "play", "play_youtube": "play", "play_spotify": "play", "play_default": "play",
@@ -61,6 +69,10 @@ class Bridge:
         self.type_hotkey = None
         self._stopped = threading.Event()
         self._ready = False
+        self.settings_service = SettingsService(self)
+        # Settings' requests run one at a time, in order, off the stdin thread (some take a second)
+        self._rpc_q: queue.Queue = queue.Queue()
+        threading.Thread(target=self._rpc_loop, name="settings-rpc", daemon=True).start()
 
     # ---------------------------------------------------------------- lifecycle
     def start(self) -> None:
@@ -78,7 +90,8 @@ class Bridge:
                    "brain": effective_brain_mode(self.c.settings.get("brain.mode")),
                    "talk_hotkey": self.voice.hotkey_label if self.voice else None,
                    "type_hotkey": self.type_hotkey.combo if self.type_hotkey else None,
-                   "voice": self.voice is not None})
+                   "voice": self.voice is not None,
+                   "setup_needed": not self.c.settings.get("setup.completed")})
         if self.voice and self.voice.state != "idle":
             self.send({"ev": "state", "state": self.voice.state})
 
@@ -90,6 +103,7 @@ class Bridge:
             self.voice.stop()
         if self.type_hotkey:
             self.type_hotkey.stop()
+        self._rpc_q.put(None)
         self.worker.submit("stop")
 
     def _start_voice(self) -> None:
@@ -120,6 +134,31 @@ class Bridge:
         except Exception as exc:
             self.send({"ev": "notice", "text": f"Couldn't set up the typing shortcut: {exc}"})
 
+    def restart_type_hotkey(self) -> None:
+        if self.type_hotkey:
+            self.type_hotkey.stop()
+            self.type_hotkey.join()
+            self.type_hotkey = None
+        if self._want_voice:
+            self._start_type_hotkey()
+
+    def submit_text(self, text: str) -> None:
+        if self.voice:
+            self.voice.tts.stop()        # typing over a reply cuts it off
+        self._submit(text, {"input_mode": "text"})
+
+    def _rpc_loop(self) -> None:
+        while True:
+            item = self._rpc_q.get()
+            if item is None:
+                return
+            method, params, reply = item
+            try:
+                self.settings_service.call(method, params, reply)
+            except Exception as exc:     # never let one bad request stop Settings working
+                print(f"settings rpc {method} failed: {exc!r}", file=sys.stderr, flush=True)
+                reply(False, {"message": "Something went wrong. It's been logged."})
+
     def _type_mode(self) -> None:
         # the hotkey press is our input event, so we may hand the foreground to the shell
         try:
@@ -147,9 +186,7 @@ class Bridge:
         elif cmd == "text":
             text = str(msg.get("text") or "").strip()
             if text:
-                if self.voice:
-                    self.voice.tts.stop()        # typing over a reply cuts it off
-                self._submit(text, {"input_mode": "text"})
+                self.submit_text(text)
         elif cmd == "talk":
             if self.voice:
                 self.voice.trigger("orb")
@@ -171,6 +208,21 @@ class Bridge:
                 return
             self.c.settings.update(changes, source="overlay")    # all at once: one save, one redraw
             self._on_event("settings", next(iter(changes)))
+        elif cmd == "rpc":
+            sender, rid = msg.get("from"), msg.get("id")
+            if sender != SETTINGS_WINDOW:
+                # only a person using the Settings window may change settings this way
+                self.send({"ev": "reply", "to": sender, "id": rid, "ok": False,
+                           "error": {"message": "Only the Settings window can do that."}})
+                return
+
+            def reply(ok: bool, data) -> None:
+                self.send({"ev": "reply", "to": SETTINGS_WINDOW, "id": rid, "ok": ok,
+                           ("result" if ok else "error"): data})
+            self._rpc_q.put((str(msg.get("method") or ""), msg.get("params") or {}, reply))
+        elif cmd == "settings_closed":
+            if msg.get("from") == SETTINGS_WINDOW:
+                self._rpc_q.put(("close", {}, lambda ok, data: None))
         elif cmd == "quit":
             self.shutdown()
         else:

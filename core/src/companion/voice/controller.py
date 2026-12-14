@@ -69,6 +69,23 @@ class VoiceController:
 
     # ---------------------------------------------------------------- lifecycle
     def start(self) -> None:
+        self._start_triggers()
+        # the speech detector is small (~30 MB): warm it so the first press listens at once. The bigger
+        # models load when listening starts (hidden behind your speech) unless the mode keeps them loaded.
+        threading.Thread(target=Recorder.warm_up, name="vad-warmup", daemon=True).start()
+        if self.settings.get("performance.mode") == "max" or self.settings.get("performance.keep_stt_loaded"):
+            self.stt.preload_async(both=True)
+            self.tts.preload_async()
+
+    def stop(self) -> None:
+        self._cancel.set()
+        self.tts.stop()
+        self._stop_triggers()
+
+    def _start_triggers(self) -> None:
+        """The push-to-talk shortcut and the wake word, as the settings say (none in text-only mode)."""
+        if self.settings.get("voice.text_only"):
+            return
         combo = self.settings.get("assistant.push_to_talk") or "Ctrl+Space"
         try:
             self.hotkey = GlobalHotkey(combo, lambda: self.trigger("hotkey"))
@@ -83,20 +100,25 @@ class VoiceController:
                                          self.settings.get("voice.input_device"),
                                          float(ww.get("threshold", 0.5)))
             self.wake.start()
-        # the speech detector is small (~30 MB): warm it so the first press listens at once. The bigger
-        # models load when listening starts (hidden behind your speech) unless the mode keeps them loaded.
-        threading.Thread(target=Recorder.warm_up, name="vad-warmup", daemon=True).start()
-        if self.settings.get("performance.mode") == "max" or self.settings.get("performance.keep_stt_loaded"):
-            self.stt.preload_async(both=True)
-            self.tts.preload_async()
 
-    def stop(self) -> None:
-        self._cancel.set()
-        self.tts.stop()
+    def _stop_triggers(self) -> None:
         if self.hotkey:
             self.hotkey.stop()
+            self.hotkey.join()
+            self.hotkey = None
         if self.wake:
             self.wake.stop()
+            self.wake = None
+
+    def reconfigure(self) -> None:
+        """Settings changed the shortcut, the wake word, the mic or text-only mode: apply it now."""
+        self._stop_triggers()
+        self._start_triggers()
+
+    def pause_wake(self, paused: bool) -> None:
+        """Let Settings use the mic (meter, wake-word tuning) without the wake word listening too."""
+        if self.wake:
+            (self.wake.pause if paused else self.wake.resume)()
 
     @property
     def hotkey_label(self) -> str:
@@ -146,7 +168,8 @@ class VoiceController:
         self.stt.preload_async(both=True)   # loads while you talk; a no-op once loaded
         self.tts.preload_async()
         self._set("listening")
-        rec = Recorder(self.settings.get("voice.input_device"), self.on_level)
+        rec = Recorder(self.settings.get("voice.input_device"), self.on_level,
+                       self.settings.get("voice.mic_sensitivity"))
         audio = rec.record_utterance(
             start_timeout=float(self.settings.get("voice.follow_up_s") or 4) if follow_up else 7.0,
             end_silence=float(self.settings.get("voice.end_silence_ms") or 800) / 1000,

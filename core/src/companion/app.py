@@ -47,6 +47,10 @@ class Companion:
     def subscribe(self, listener: Listener) -> None:
         self._listeners.append(listener)
 
+    def notify(self, kind: str, data) -> None:
+        """Tell everyone listening that something changed (e.g. settings saved from Settings)."""
+        self._on_event(kind, data)
+
     def _on_event(self, kind: str, data) -> None:
         if kind == "settings":
             self.refresh_catalog()

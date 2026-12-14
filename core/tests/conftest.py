@@ -1,4 +1,7 @@
+import keyring
 import pytest
+from keyring.backend import KeyringBackend
+from keyring.errors import PasswordDeleteError
 
 from companion.router import AppEntry, Catalog, Router
 
@@ -14,6 +17,34 @@ def isolated_app_data(tmp_path, monkeypatch):
     """Tests never touch the real %APPDATA% folder."""
     monkeypatch.setenv("COMPANION_HOME", str(tmp_path / "appdata"))
     return tmp_path / "appdata"
+
+
+class MemoryKeyring(KeyringBackend):
+    """Stands in for Windows Credential Manager, so tests never read or write the real one."""
+    priority = 1
+
+    def __init__(self):
+        super().__init__()
+        self.store: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service, username):
+        return self.store.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.store[(service, username)] = password
+
+    def delete_password(self, service, username):
+        if self.store.pop((service, username), None) is None:
+            raise PasswordDeleteError("not found")
+
+
+@pytest.fixture(autouse=True)
+def memory_keyring():
+    previous = keyring.get_keyring()
+    ring = MemoryKeyring()
+    keyring.set_keyring(ring)
+    yield ring
+    keyring.set_keyring(previous)
 
 
 @pytest.fixture
