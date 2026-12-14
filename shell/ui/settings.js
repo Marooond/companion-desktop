@@ -794,7 +794,9 @@
 
   function spendText(u) {
     if (!u || !u.requests) return 'Nothing yet';
-    return '£' + (u.gbp < 0.01 ? '0.01' : u.gbp.toFixed(2)) + ' so far, ' + u.requests + (u.requests === 1 ? ' request' : ' requests');
+    var text = '£' + (u.gbp < 0.01 ? '0.01' : u.gbp.toFixed(2)) + ' so far, ' + u.requests + (u.requests === 1 ? ' request' : ' requests');
+    if (u.searches) text += ', ' + u.searches + (u.searches === 1 ? ' web search' : ' web searches');
+    return text;
   }
 
   SCREENS.monitors = function (page) {
@@ -911,10 +913,10 @@
 
   SCREENS.research = function (page) {
     append(page, card('Research',
-      row('Proof screenshots', 'Keeps a picture of each source it used, so you can check.', toggle('research.proof_screenshots')),
+      row('Proof screenshots', 'Shows each source with the passage it relies on highlighted, so you can check.', toggle('research.proof_screenshots')),
       row('Sources it trusts', null, seg('research.strictness', [['official', 'Official only'], ['official+reference', 'Official + references'], ['community', 'Include community']])),
-      row('Sources to agree', 'How many separate sources must back an answer.', slider('research.min_sources', 1, 5, 1, String))));
-    append(page, note('Research mode arrives in a later update. These choices are saved for it.'));
+      row('Sources to agree', 'How many different sites must back an answer before it’s called high confidence.', slider('research.min_sources', 1, 5, 1, String))));
+    append(page, note('Research needs Claude. Each web search costs $0.01 on your Anthropic account; questions it already knows are answered without one.'));
   };
 
   SCREENS.performance = function (page) {

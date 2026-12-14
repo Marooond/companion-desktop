@@ -4,9 +4,9 @@ A desktop assistant for Windows that can do anything you can do with a keyboard 
 local router handles everyday commands instantly, with no network and no AI tokens. Claude handles
 only the requests that need real understanding.
 
-> **Status: Phase 6.** The local router, executor, voice, the floating orb, the setup wizard,
-> Settings, the Claude integration, form filling and the Review & Confirm card work, and it
-> installs as a desktop app. Research mode is next (see [SPEC.md](SPEC.md)).
+> **Status: Phase 7.** The local router, executor, voice, the floating orb, the setup wizard,
+> Settings, the Claude integration, form filling, the Review & Confirm card and research mode
+> work, and it installs as a desktop app (see [SPEC.md](SPEC.md)).
 
 ## What works now
 
@@ -102,6 +102,10 @@ Anything else goes to **Claude**, once you've added your own Anthropic API key i
   placeholder and the app fills the real value on your PC), asks once for anything required that
   it has no answer for, then shows the Review card.
 
+- Questions that need the web: "how old is Yone from League of Legends", "when does the new
+  iPhone come out", "what's the best-rated budget mouse right now". With Claude on, it searches,
+  reads the pages and opens the research card (see below).
+
 Not yet: emails, calendar, files, payments and deleting. Claude says so instead of trying.
 
 ### Filling in forms and the Review card
@@ -127,6 +131,30 @@ keystrokes or move your mouse, and sites see ordinary input.
 - After it sends, it checks the page: a thank-you page means done, and a screenshot receipt is
   saved to `%APPDATA%\Companion\receipts\`. If the site rejects a field, shows a CAPTCHA or
   doesn't react, it says so and leaves it to you.
+
+### Research mode
+
+Ask a question whose answer is on the web, and Claude searches (usually 1 to 3 searches), reads
+the pages it needs, and says the short answer with how sure it is. The **research card** opens
+beside the orb:
+
+- **Answer** and **confidence**: high, medium or low, with why. If the official sources don't say,
+  the answer is "Not officially stated" plus the best evidence, rather than a guess.
+- **Breakdown**: the facts behind the answer. Anything Claude worked out rather than read is
+  tagged *inference*. Sources that disagree are listed.
+- **Proof**: up to four sources, each with the exact passage it relies on, the kind of source
+  (official, reference, news, community) and an **Open** button. A local copy of Edge or Chrome,
+  running hidden, opens each page and screenshots the passage highlighted. If the passage isn't on
+  the page, or the page won't load, the card says so instead of hiding it.
+
+The app checks Claude's work rather than trusting it. A source counts as checked only if it really
+came up in this search; any other is marked unchecked and can't support the answer. "High"
+confidence needs at least the number of different sites set in Settings → Research (2 by
+default). Sources outside your strictness setting (official and reference by default) are
+flagged, and confidence comes down if one is needed. Settings → Research also turns the
+screenshots off. Esc or ✕ closes the card.
+
+Simple facts that don't change ("what's the capital of France") are answered without searching.
 
 ## Install and run
 
@@ -189,6 +217,12 @@ preview size and at the real overlay size.
   Manager, never in a file, and any usage costs go to your own Anthropic account. The spend shown
   in Settings is an estimate from token counts; the Anthropic Console has the exact bill. Without a
   key the app keeps working in router-only mode.
+- **Research**: the searching is done by Anthropic's web search for your key, so your question
+  goes to Anthropic and its search provider, and each search costs $0.01 on top of tokens
+  (Settings → Brain counts them). Proof screenshots are taken by a hidden Edge or Chrome on your PC
+  with a fresh, empty profile each time, so sites see a visit with no cookies or sign-ins; the
+  profile is deleted afterwards, downloads are refused, and the screenshots are only kept in
+  memory while the card is open.
 - Sensitive actions (sending, submitting forms, paying, deleting, admin commands) always need a
   Review card. The code refuses to run them without a click on the card, whatever Claude's plan
   says; the prompt alone isn't trusted to stop them. Claude can't change locked settings either.
