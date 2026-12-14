@@ -4,9 +4,9 @@ A desktop assistant for Windows that can do anything you can do with a keyboard 
 local router handles everyday commands instantly, with no network and no AI tokens. Claude handles
 only the requests that need real understanding.
 
-> **Status: Phase 4.** The local router, executor, voice, the floating orb, the setup wizard and
-> Settings work, and it installs as a desktop app. The Claude integration is next
-> (see [SPEC.md](SPEC.md)).
+> **Status: Phase 5.** The local router, executor, voice, the floating orb, the setup wizard,
+> Settings and the Claude integration work, and it installs as a desktop app. Form filling and
+> Review cards are next (see [SPEC.md](SPEC.md)).
 
 ## What works now
 
@@ -55,8 +55,20 @@ stays clickable: only the orb itself takes clicks.
   click in Settings changes them, never a voice command. If a shortcut clashes with another app
   (Ctrl+Space is VS Code's suggest shortcut, for example), record a new one there.
 
-Anything else, such as questions, emails, forms, purchases, deletions or unclear requests, is
-marked for Claude. Claude isn't connected yet, so for now those requests just report that.
+Anything else goes to **Claude**, once you've added your own Anthropic API key in Settings → Brain:
+
+- Questions and conversation: "what's the capital of Mongolia", "no, the other one", "what about
+  tomorrow?". It remembers the last few turns, and the reply starts speaking as soon as its first
+  words arrive.
+- Anything the router has no phrase for, planned from the same actions: "put Spotify on the right
+  and Chrome on the left", "press ctrl shift t", "scroll down a bit", "call me Alex from now on",
+  "what's on my screen?" (it takes one look, only when it needs to).
+- It answers with Claude Haiku 5.5 and steps up to a stronger model (Sonnet 5.5 by default) only
+  for hard requests. You can turn that off. A monthly spending cap in pounds stops it, with a
+  warning at 80%.
+
+Not yet: emails, calendar, files, filling in forms, and anything that needs your OK on a Review
+card (sending, paying, deleting). Claude says so instead of trying. Those come in the next phase.
 
 ## Install and run
 
@@ -99,20 +111,25 @@ preview size and at the real overlay size.
 
 ## Privacy and your data
 
-- **Nothing is sent anywhere yet.** The router and all the speech models run on your PC. The
-  microphone is only open while it's listening (after the hotkey, or briefly after it speaks).
-  Audio is never saved.
+- The router and all the speech models run on your PC. The microphone is only open while it's
+  listening (after the hotkey, or briefly after it speaks). Audio is never saved.
+- **What goes to Claude**, only for requests the router can't handle, and only with your key: what
+  you asked, the last few turns, how your screens are laid out, the titles of open windows, and a
+  short clipboard preview. Email addresses, card and phone numbers and keys are taken out of the
+  titles and clipboard first. A screenshot is sent only when Claude asks to look, and it's never
+  saved. Built-in commands never reach Claude.
 - Your settings, layouts and the action log are stored in `%APPDATA%\Companion\`, never in this
   folder. The log redacts anything that looks like a key, an email address or a card number.
 - Personal details you add for filling in forms are encrypted (`vault.enc` in the same folder), with
-  the key in Windows Credential Manager. Claude will only ever see which details exist, never
+  the key in Windows Credential Manager. Claude only ever sees which details exist, never
   their values.
 - You can paste **your own** Anthropic API key in Settings → Brain. It's kept in Windows Credential
-  Manager, never in a file, and any usage costs go to your own Anthropic account. Claude isn't
-  connected yet; without a key the app keeps working in router-only mode.
+  Manager, never in a file, and any usage costs go to your own Anthropic account. The spend shown
+  in Settings is an estimate from token counts; the Anthropic Console has the exact bill. Without a
+  key the app keeps working in router-only mode.
 - Sensitive actions (sending, submitting forms, paying, deleting, admin commands) will always show
-  a Review card. The code refuses to run them without your click; the prompt alone isn't trusted
-  to stop them.
+  a Review card. The code refuses to run them without your click, whatever Claude's plan says; the
+  prompt alone isn't trusted to stop them. Claude can't change locked settings either.
 
 ## Contributing
 
