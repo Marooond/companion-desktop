@@ -4,13 +4,13 @@ A desktop assistant for Windows that can do anything you can do with a keyboard 
 local router handles everyday commands instantly, with no network and no AI tokens. Claude handles
 only the requests that need real understanding.
 
-> **Status: Phase 2.** The local router, executor and voice work. You can talk to it or type into a
-> test box. The floating orb, the setup wizard and the Claude integration are still to come
+> **Status: Phase 3.** The local router, executor, voice and the floating orb work, and it installs
+> as a desktop app. The setup wizard and the Claude integration are still to come
 > (see [SPEC.md](SPEC.md)).
 
 ## What works now
 
-Say these (press **Ctrl+Space** from any app) or type them into the test box:
+Say these (press **Ctrl+Space** from any app) or type them (press **Alt+Shift+Space**):
 
 | Say | What happens |
 |---|---|
@@ -29,44 +29,65 @@ Say these (press **Ctrl+Space** from any app) or type them into the test box:
 | `undo that` | Reverses the last action that can be undone. |
 | `open spotify, no, youtube`, `never mind`, `thanks` | Corrections mid-sentence and small talk. |
 
-## Talking to it
+## Using it
 
-- Press **Ctrl+Space** anywhere (or the 🎤 button) and speak. It stops listening when you pause.
-- It answers out loud and then listens for about 4 seconds, so you can follow up ("and snap it
+A small animated orb sits in the bottom-right corner of your screen. Everything else on the screen
+stays clickable: only the orb itself takes clicks.
+
+- **Talk:** press **Ctrl+Space** anywhere, or click the orb, and speak. It stops listening when you
+  pause, answers out loud, then listens for about 4 more seconds so you can follow up ("and snap it
   left", "a bit louder") without pressing anything. Press Ctrl+Space again to cut it off.
+- **Type:** press **Alt+Shift+Space** (or click the tray icon). A search bar opens in the middle of
+  the screen with the orb above it; replies appear underneath. Press Enter to send, ↑ for earlier
+  commands, Esc to close. "This" still means the app you were in.
+- **Move it:** drag the orb anywhere; it remembers. Right-click it for options (speak replies on or
+  off, undo, move back to the corner, hide, quit).
 - If it isn't sure it heard you right and the action matters, it reads it back first ("Did you
   say…?"): answer yes or no.
+- The orb hides itself while a full-screen game, video or presentation is showing.
 - Speech recognition (faster-whisper), the voice (Piper) and speech detection (Silero) all run on
   your PC. Nothing you say leaves it. The models (about 670 MB in Balanced mode) download the
   first time you talk.
-- Change the hotkey with `assistant.push_to_talk` in `%APPDATA%\Companion\settings.json` if
-  Ctrl+Space clashes with another app (it's VS Code's suggest shortcut, for example).
+- Change the shortcuts with `assistant.push_to_talk` and `assistant.type_hotkey` in
+  `%APPDATA%\Companion\settings.json` if they clash with another app. (Ctrl+Space is VS Code's
+  suggest shortcut, for example. If a shortcut is taken, the orb tells you.)
 
 Anything else, such as questions, emails, forms, purchases, deletions or unclear requests, is
 marked for Claude. Claude isn't connected yet, so for now those requests just report that.
 
-## Run it
+## Install and run
 
-Requirements: Windows 10/11, [uv](https://docs.astral.sh/uv/).
+Requirements: Windows 10/11, [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/) and
+[Rust](https://rustup.rs/). The orb uses Windows' built-in WebView2.
 
 ```powershell
-uv sync                 # creates .venv with Python 3.12 and the dependencies
-uv run companion        # opens the test box
+uv sync                    # Python 3.12 environment for the assistant's core
+cd shell
+npm install                # once: the build tool for the orb
+npm run build              # builds the app (a few minutes the first time)
+cd ..
+uv run companion install   # adds "Companion" to your Start menu and desktop
 ```
 
-Press Ctrl+Space from any app and speak, or click into the window you want to control, then click
-into the test box and type a command.
-"This" means the window you were using just before the box. Tick **Dry run** to see how a command
-would be understood without doing anything.
+Then start **Companion** from the Start menu or the desktop, like any app. Its tray icon (by the
+clock) has **Start with Windows** if you want it running from login, and **Quit**.
+`uv run companion uninstall` removes the app, its shortcuts and the Start-with-Windows entry.
+Nothing needs admin rights, and everything goes in your own user folders.
 
-Other commands:
+The app runs its core from this project folder, so keep the folder where it is (or install again
+after moving it). A standalone installer comes with the setup wizard.
+
+For development:
 
 ```powershell
+cd shell; npm run dev                   # run the orb without installing it
+uv run companion devbox                 # the old test box: type, see how each command is read
 uv run companion route "open you too"   # show how a command is read; does nothing
 uv run companion run "volume 30"        # run one command
-uv run companion repl                   # type commands in the terminal
 uv run companion apps                   # the apps the router knows about
-uv run pytest                           # tests (no real windows are touched)
+uv run pytest                           # core tests (no real windows are touched)
+cd shell; npm test                      # the orb page's logic
+cd shell/src-tauri; cargo test          # window placement
 ```
 
 ## Privacy and your data

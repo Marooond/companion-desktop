@@ -348,6 +348,7 @@ Design targets to aim for and measure. These are not guarantees.
 **On screen**
 - **Collapsed:** just the orb, ~48–72 px, no message box. Click-through everywhere except the orb itself.
 - **Active:** the orb grows slightly and the message box opens beside it, sized to its content, max ~380 px wide.
+- **Typing popup:** the typing shortcut (default `Alt+Shift+Space`), the tray icon or the orb's menu opens a launcher-style bar centred on the monitor you're using, with the orb above it and results underneath. It keeps focus for follow-ups and closes with Esc or once you've moved on. Default shortcuts must not clash with common apps (`Ctrl+Alt+Space` is taken by some AI desktop apps).
 - **Cards** (Review, research proof) are the only large surfaces, and they close when done.
 - Never steals focus from the app you're using unless a Review card needs a click.
 
