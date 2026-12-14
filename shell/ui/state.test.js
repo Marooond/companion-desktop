@@ -137,3 +137,24 @@ test('listening says so; a follow-up keeps the reply, a later press starts clean
   assert.deepEqual(v.lines, []);
   assert.equal(v.orb, 'listening');
 });
+
+test("Claude's first words show at once and are replaced by the final reply", () => {
+  let { s, t } = run([READY, { ev: 'routed', text: 'what is a lemur', input_mode: 'text' },
+    { ev: 'reply_partial', text: 'A small primate.' }]);
+  assert.deepEqual(S.view(s, t).lines.map(l => l.text), ['what is a lemur', 'A small primate.']);
+  ({ s, t } = run([{ ev: 'outcome', status: 'done', message: 'A small primate.', verified: false, chat: true,
+    display: 'A small primate.\nThey live in Madagascar.' }], s));
+  const v = S.view(s, t);
+  assert.deepEqual(v.lines.map(l => [l.kind, l.text]),
+    [['you', 'what is a lemur'], ['reply', 'A small primate.'], ['detail', 'A small primate.\nThey live in Madagascar.']]);
+  assert.equal(v.orb, 'idle');                     // an answer, not an action: no flash
+});
+
+test('a chat reply that failed still shows red; a question has no tone', () => {
+  let { s, t } = run([READY, { ev: 'routed', text: 'x' }, { ev: 'outcome', status: 'failed', message: 'No key.', chat: true }]);
+  assert.equal(S.view(s, t).lines[1].tone, 'bad');
+  assert.equal(S.view(s, t).orb, 'error');
+  ({ s, t } = run([READY, { ev: 'routed', text: 'x' }, { ev: 'outcome', status: 'question', message: 'Which one?', chat: true }]));
+  assert.equal(S.view(s, t).lines[1].tone, '');
+  assert.equal(S.view(s, t).orb, 'idle');
+});

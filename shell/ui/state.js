@@ -37,7 +37,7 @@
     s.dismissed = false;
   }
 
-  var TONE = { done: 'ok', needs_attention: 'warn', needs_claude: '', failed: 'bad', refused: 'bad' };
+  var TONE = { done: 'ok', needs_attention: 'warn', needs_claude: '', question: '', failed: 'bad', refused: 'bad' };
 
   function reduce(prev, ev, now) {
     var s = copy(prev);
@@ -57,11 +57,17 @@
         s.shape = ev.shape || 'orb';
         if (ev.input_mode !== 'voice') say(s, now, { kind: 'you', text: ev.text, tone: '' }, true);
         break;
+      case 'reply_partial':                       // Claude's first words, while the rest is on its way
+        say(s, now, { kind: 'reply', text: ev.text, tone: '', partial: true }, false);
+        break;
       case 'outcome': {
         s.busy = false;
-        var chat = ev.intent === 'dismiss';        // "thanks" -> "Any time.": a reply, not a verified action
+        // "thanks" -> "Any time.", or Claude answering a question: a reply, not a verified action
+        var chat = ev.intent === 'dismiss' || (!!ev.chat && ev.status === 'done');
         var tone = chat || (ev.status === 'done' && !ev.verified) ? '' : (TONE[ev.status] || '');
+        while (s.lines.length && s.lines[s.lines.length - 1].partial) s.lines.pop();
         say(s, now, { kind: 'reply', text: ev.message, tone: tone }, false);
+        if (ev.display && ev.display !== ev.message) say(s, now, { kind: 'detail', text: ev.display, tone: '' }, false);
         if (chat) { /* no flash */ }
         else if (ev.status === 'done' && ev.verified) s.flash = { state: 'done', shape: 'check', until: now + FLASH_MS };
         else if (ev.status === 'failed' || ev.status === 'refused') s.flash = { state: 'error', shape: null, until: now + FLASH_MS };

@@ -105,6 +105,7 @@ body[data-style="minimal"] .box { background: transparent; border-color: transpa
 .lines .you::before { content: "“"; }
 .lines .you::after { content: "”"; }
 .lines .reply { color: var(--fg); }
+.lines .detail { color: var(--dim); font-size: 0.93em; white-space: pre-line; }
 .lines .notice { color: var(--dim); font-size: 0.93em; }
 .lines .status { color: var(--accent); font-size: 0.93em; animation: breathe 1.6s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: 0.55; } }

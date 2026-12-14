@@ -286,6 +286,10 @@
       case 'apps': return;
       case 'type': return;                                            // the popup handles it
       case 'settings': applySettings(ev.settings || {}); return;
+      case 'open_settings':                                           // "open the voice settings"
+        if (ev.section) localStorage.setItem('settings_goto', ev.section);
+        invoke('settings_open', { wizard: false });
+        return;
       case 'ready':
         applySettings(ev.settings || {});
         apply(ev);

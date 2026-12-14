@@ -96,6 +96,7 @@ html, body {
 .results p + p { margin-top: 6px; }
 .results .you { color: var(--dim); }
 .results .reply { color: var(--fg); }
+.results .detail { color: var(--dim); font-size: 0.93em; white-space: pre-line; }
 .results .notice { color: var(--dim); font-size: 0.93em; }
 .results .status { color: var(--accent); font-size: 0.93em; animation: breathe 1.6s ease-in-out infinite; }
 .results .ok::before   { content: "✓ "; color: var(--ok); }

@@ -45,8 +45,16 @@
     }
     if (ev.ev === 'settings' && snap && Date.now() - lastOwnSave > 1500) refreshFromCore();
     if (ev.ev === 'core_down' || ev.ev === 'core_failed') toast(ev.text || 'The assistant stopped.', true);
+    if (ev.ev === 'open_settings' && snap && !WIZARD) { var s = takeGoto(); if (s) render(s); }
     if (handlers[ev.ev]) handlers[ev.ev](ev);
   });
+
+  // the assistant asked for a section ("open the voice settings"): the orb window leaves its id here
+  function takeGoto() {
+    var id = localStorage.getItem('settings_goto');
+    localStorage.removeItem('settings_goto');
+    return M.settingsSections().some(function (s) { return s.id === id; }) ? id : null;
+  }
 
   function refreshFromCore() {
     rpc('snapshot').then(function (s) {
@@ -677,10 +685,13 @@
     saveKey.onclick = function () {
       if (!keyInput.value.trim()) { keyInput.focus(); return; }
       saveKey.disabled = true;
+      setStatus(keyStatus, 'Checking it with Anthropic…', '');
       rpc('api_key_set', { key: keyInput.value }).then(function (r) {
         keyInput.value = ''; m.has_api_key = r.has_api_key; m.brain_effective = r.brain_effective;
         keyInput.placeholder = '•••••••••••• saved'; removeKey.hidden = false;
-        setStatus(keyStatus, 'Saved in Windows Credential Manager.', 'ok'); showStatus();
+        setStatus(keyStatus, r.checked ? 'It works. Saved in Windows Credential Manager.' :
+          'Saved, but I couldn’t reach Anthropic to check it. It’ll be tried on your next request.', r.checked ? 'ok' : 'warn');
+        showStatus();
       }).catch(function (err) { setStatus(keyStatus, err.message, 'bad'); }).then(function () { saveKey.disabled = false; });
     };
     keyInput.onkeydown = function (e) { if (e.key === 'Enter') saveKey.click(); };
@@ -706,9 +717,18 @@
       row('Model', 'Fast and low-cost for most requests.', select('brain.model', [['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5']])),
       row('Step up for hard requests', 'Lets it use a stronger model when a request needs it.', toggle('brain.allow_escalation')),
       row('Stronger model', null, select('brain.escalation_model', [['claude-sonnet-5-5', 'Claude Sonnet 5.5'], ['claude-opus-5-5', 'Claude Opus 5.5']])),
-      row('Monthly spending cap', 'Locked: only changeable here. You’ll get a warning at 80%.', h('div', { class: 'ctl' }, h('span', { text: '£' }), capInput))));
-    append(page, note('Claude replies arrive in the next update. Your key and choices are saved now and will be used then.'));
+      row('Monthly spending cap', 'Locked: only changeable here. You’ll get a warning at 80%.', h('div', { class: 'ctl' }, h('span', { text: '£' }), capInput)),
+      row('This month', 'An estimate from token counts. console.anthropic.com has the exact bill.',
+        h('span', { class: 'value', text: spendText(m.usage) }))));
+    append(page, note('What Claude sees: what you asked, the last few turns, how your screens are laid out, the titles of open windows and a short clipboard preview, ' +
+      'with email addresses, card and phone numbers and keys taken out. Your saved personal ' +
+      'details are never sent, only which ones you have. It sees your screen only when it needs to look, and the picture isn’t kept.'));
   };
+
+  function spendText(u) {
+    if (!u || !u.requests) return 'Nothing yet';
+    return '£' + (u.gbp < 0.01 ? '0.01' : u.gbp.toFixed(2)) + ' so far, ' + u.requests + (u.requests === 1 ? ' request' : ' requests');
+  }
 
   SCREENS.monitors = function (page) {
     var mons = snap.meta.monitors || [];
@@ -992,7 +1012,7 @@
     rpc('snapshot').then(function (s) {
       snap = s;
       if (!WIZARD) buildNav();
-      render(WIZARD ? 'welcome' : (sessionStorage.getItem('section') || 'welcome'));
+      render(WIZARD ? 'welcome' : (takeGoto() || sessionStorage.getItem('section') || 'welcome'));
     }).catch(function (err) {
       if (tries > 0) { setTimeout(function () { boot(tries - 1); }, 700); return; }
       $('page').innerHTML = '';
