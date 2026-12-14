@@ -98,6 +98,15 @@ def capture(rect: Rect, folder: Path) -> Path:
     return path
 
 
+def grab(rect: Rect):
+    """A picture of part of the screen at full resolution, as a PIL image: in memory only."""
+    import mss
+    from PIL import Image
+    with mss.mss() as s:
+        shot = s.grab({"left": rect.left, "top": rect.top, "width": max(1, rect.width), "height": max(1, rect.height)})
+    return Image.frombytes("RGB", shot.size, shot.rgb)
+
+
 def capture_jpeg(rect: Rect, max_side: int = 1568, quality: int = 80) -> bytes:
     """A picture of the screen for Claude to look at: in memory only, never saved, scaled so the
     long side is at most max_side (bigger costs more tokens and isn't read any better)."""

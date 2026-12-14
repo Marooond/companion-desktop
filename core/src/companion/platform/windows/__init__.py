@@ -218,6 +218,49 @@ class WindowsPlatform:
     def click(self, button: str = "left", double: bool = False) -> bool:
         return win32.mouse_click(button, double)
 
+    # -- pointing (perception): what's on screen, and the mouse at a point
+    def screen_elements(self, w: WindowInfo):
+        from . import elements
+        from ...executor.pointer import BROWSERS
+        return elements.collect(w.hwnd, browser=w.process_name in BROWSERS)
+
+    def element_box(self, ref) -> Rect | None:
+        from . import elements
+        return elements.box_of(ref)
+
+    def element_at(self, x: int, y: int):
+        from . import elements
+        return elements.at_point(x, y)
+
+    def pointer_move(self, x: int, y: int) -> bool:
+        return win32.cursor_to(x, y)
+
+    def click_at(self, x: int, y: int, button: str = "left", double: bool = False) -> bool:
+        if not win32.cursor_to(x, y):
+            return False
+        time.sleep(0.03)
+        return win32.mouse_click(button, double)
+
+    def wheel_at(self, x: int, y: int, direction: str, amount: int) -> bool:
+        if not win32.cursor_to(x, y):
+            return False
+        time.sleep(0.03)
+        return win32.wheel(direction, amount)
+
+    def drag(self, x1: int, y1: int, x2: int, y2: int) -> bool:
+        return win32.drag(x1, y1, x2, y2)
+
+    def covered(self, x: int, y: int, w: WindowInfo | None) -> str:
+        """'' if a click at (x, y) reaches `w` (or any app window when w is None); else why not."""
+        return win32.covered(x, y, w.hwnd if w else 0, w.pid if w else 0)
+
+    def grab(self, rect: Rect):
+        return system.grab(rect)
+
+    def ring(self, rect: Rect, ms: int, colour: str = "") -> bool:
+        from . import ring
+        return ring.show(rect, ms, colour)
+
     # ---------------------------------------------------------------- layouts
     def snapshot_layout(self) -> list[dict]:
         out = []

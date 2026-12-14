@@ -28,6 +28,13 @@ class FakePlatform(FormPlatformMixin):
         self.foreground_ok = True
         self.close_result = "closed"
         self._next = 100
+        self.screen = None             # (raw elements, viewport) for screen_elements
+        self.under = None              # what element_at returns
+        self.gone: set = set()         # refs whose elements have disappeared
+        self.moved: dict = {}          # ref -> where it is now
+        self.blocker = ""              # what covered() reports
+        self.colours: dict = {}        # Rect -> colour of that part of the screen
+        self.picture_colour = (200, 200, 200)
         self.add_window("Untitled - Notepad", "C:\\Windows\\notepad.exe", "Notepad", MAIN)
 
     def refresh_apps(self):
@@ -203,6 +210,66 @@ class FakePlatform(FormPlatformMixin):
 
     def click(self, button, double):
         self.calls.append(("click", button, double))
+        return True
+
+    # -- pointing: what's on screen is whatever the test puts in `screen` (raw elements, viewport);
+    # see __init__ for `under` (what element_at returns), `gone`, `moved`, `blocker` and `colours`
+
+    def screen_elements(self, win):
+        self.calls.append(("screen_elements", win.hwnd))
+        if self.screen is None:
+            return [], Rect(0, 0, 1920, 1032)
+        raw, view = self.screen
+        import copy
+        fresh = []
+        for e in raw:                  # each reading is new objects, as on the real screen
+            c = copy.copy(e)
+            c.parts = []
+            c.ref = e.ref if e.ref is not None else id(e)
+            fresh.append(c)
+        return fresh, view
+
+    def element_box(self, ref):
+        if ref in self.gone:
+            return None
+        if ref in self.moved:
+            return self.moved[ref]
+        for e in (self.screen[0] if self.screen else []):
+            if (e.ref if e.ref is not None else id(e)) == ref:
+                return e.box
+        return None
+
+    def element_at(self, x, y):
+        return self.under
+
+    def pointer_move(self, x, y):
+        self.calls.append(("move", x, y))
+        return True
+
+    def click_at(self, x, y, button="left", double=False):
+        self.calls.append(("click_at", x, y, button, double))
+        return True
+
+    def wheel_at(self, x, y, direction, amount):
+        self.calls.append(("wheel_at", x, y, direction, amount))
+        return True
+
+    def drag(self, x1, y1, x2, y2):
+        self.calls.append(("drag", x1, y1, x2, y2))
+        return True
+
+    def covered(self, x, y, win):
+        return self.blocker
+
+    def grab(self, rect):
+        from PIL import Image
+        for r, colour in self.colours.items():
+            if r.left <= rect.left and r.top <= rect.top and rect.right <= r.right and rect.bottom <= r.bottom:
+                return Image.new("RGB", (max(1, rect.width), max(1, rect.height)), colour)
+        return Image.new("RGB", (max(1, rect.width), max(1, rect.height)), self.picture_colour)
+
+    def ring(self, rect, ms, colour=""):
+        self.calls.append(("ring", rect.left, rect.top, rect.right, rect.bottom))
         return True
 
     # -- layouts

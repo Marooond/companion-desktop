@@ -393,6 +393,58 @@ def mouse_click(button: str = "left", double: bool = False) -> bool:
     return _send(seq)
 
 
+def cursor_to(x: int, y: int) -> bool:
+    return bool(user32.SetCursorPos(int(x), int(y)))
+
+
+def _mouse(flag: int) -> INPUT:
+    i = INPUT(type=INPUT_MOUSE)
+    i.u.mi = MOUSEINPUT(0, 0, 0, flag, 0, 0)
+    return i
+
+
+def drag(x1: int, y1: int, x2: int, y2: int, steps: int = 14) -> bool:
+    """Press at one point, move there in small steps (apps need to see the movement), release."""
+    move = 0x0001
+    if not cursor_to(x1, y1):
+        return False
+    time.sleep(0.04)
+    down, up = MOUSEEVENTF["left"]
+    if not _send([_mouse(down)]):
+        return False
+    try:
+        time.sleep(0.08)
+        for i in range(1, steps + 1):
+            cursor_to(x1 + (x2 - x1) * i // steps, y1 + (y2 - y1) * i // steps)
+            _send([_mouse(move)])
+            time.sleep(0.02)
+        time.sleep(0.08)
+    finally:
+        ok = _send([_mouse(up)])
+    return ok
+
+
+def covered(x: int, y: int, hwnd: int = 0, pid: int = 0) -> str:
+    """'' if a click at (x, y) lands on the window we mean (or its popups); else what's in the way."""
+    hit = win32gui.WindowFromPoint((int(x), int(y)))
+    if not hit:
+        return "Nothing's there to click."
+    top = win32gui.GetAncestor(hit, win32con.GA_ROOT)
+    owner = _pid(top)
+    if owner in OWN_PIDS:
+        return "My orb or message box is over that spot. Move the orb, or click it yourself."
+    if not win32gui.IsWindowEnabled(top):
+        # A modal dialog disables its owner: a click on the owner is swallowed, so say so.
+        title = win32gui.GetWindowText(top) or "That window"
+        return f"“{title[:40]}” has a dialog open that blocks clicks. Close it first."
+    if not hwnd:
+        return ""
+    if top == hwnd or (pid and owner == pid):
+        return ""
+    title = win32gui.GetWindowText(top) or "another window"
+    return f"“{title[:40]}” is in front of it."
+
+
 def window_under_cursor_pid() -> int:
     hwnd = win32gui.WindowFromPoint(win32api.GetCursorPos())
     return _pid(win32gui.GetAncestor(hwnd, win32con.GA_ROOT)) if hwnd else 0
