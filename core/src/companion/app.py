@@ -6,6 +6,7 @@ import queue
 import threading
 from typing import Callable
 
+from .conversation import Conversation
 from .executor import Executor, Outcome
 from .router import Catalog, RouteResult, Router
 from .router.catalog import AppEntry
@@ -25,6 +26,7 @@ class Companion:
         self.router = Router(Catalog(), threshold=float(self.settings.get("router.threshold", 0.85)))
         self.executor = Executor(platform, self.settings, on_event=self._on_event)
         self._listeners: list[Listener] = []
+        self.conversation = Conversation()
         self.refresh_catalog()
 
     # ---------------------------------------------------------------- setup
@@ -55,11 +57,15 @@ class Companion:
     def route(self, text: str) -> RouteResult:
         return self.router.route(text)
 
-    def handle(self, text: str, dry_run: bool = False) -> tuple[RouteResult, Outcome | None]:
+    def handle(self, text: str, dry_run: bool = False, meta: dict | None = None) -> tuple[RouteResult, Outcome | None]:
+        meta = meta or {}
         r = self.route(text)
         if dry_run:
             return r, None
-        return r, self.executor.handle(r)
+        self.conversation.add_user(text, r.intent if r.is_action else None, meta.get("input_mode", "text"))
+        out = self.executor.handle(r)
+        self.conversation.add_assistant(out.message, out.status)
+        return r, out
 
 
 class Worker:
@@ -89,8 +95,9 @@ class Worker:
                 if kind == "load_apps":
                     self.on_result("apps_loaded", self.companion.load_apps())
                 elif kind == "command":
-                    text, dry = payload
-                    self.on_result("result", self.companion.handle(text, dry_run=dry))
+                    text, dry, meta = payload if len(payload) == 3 else (*payload, {})
+                    route, out = self.companion.handle(text, dry_run=dry, meta=meta)
+                    self.on_result("result", (route, out, meta))
                 elif kind == "stop":
                     return
             except Exception as exc:  # keep the worker alive whatever happens
