@@ -466,6 +466,10 @@ class Actions:
                                  done("Changed it back."))[2])
         return done(msg, verified=self.settings.get(key) == value, undo=undo)
 
+    # ------------------------------------------------------------------ small talk
+    def do_dismiss(self, reply: str = "Okay.") -> Outcome:
+        return done(reply)
+
     # ------------------------------------------------------------------ sequences
     def do_sequence(self, steps: list[dict]) -> Outcome:
         self.context_window = None

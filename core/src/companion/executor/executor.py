@@ -19,11 +19,14 @@ class ClaudeNotConnected:
     """Phase 1 stand-in for the Claude brain (SPEC Part C arrives in a later phase)."""
 
     def handle(self, route: RouteResult) -> Outcome:
-        hint = ""
         if route.reason.startswith("no saved layout"):
-            hint = " Say 'save this layout as …' first."
-        return Outcome(NEEDS_CLAUDE, "That needs Claude, which isn't connected yet." + hint, False,
-                       detail=f"router: {route.reason}")
+            name = route.slots.get("name", "that")
+            return Outcome(NEEDS_CLAUDE, f"I don't have a {name} layout yet. Arrange your windows and say "
+                                         f"'save this layout as {name}'.", False, detail=f"router: {route.reason}")
+        if route.reason == "empty":
+            return Outcome(NEEDS_CLAUDE, "I didn't catch anything.", False)
+        return Outcome(NEEDS_CLAUDE, "I can't do that one yet. It needs Claude, which isn't connected.",
+                       False, detail=f"router: {route.reason}")
 
 
 class Executor:

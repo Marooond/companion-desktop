@@ -59,6 +59,16 @@ def _handoff(reason: str, intent: str | None = None, confidence: float = 0.0, **
     return RouteResult(HANDOFF, intent, slots, confidence, reason)
 
 
+LEVEL_WORDS = {"max": 100, "maximum": 100, "full": 100, "full blast": 100, "half": 50, "halfway": 50,
+               "zero": 0, "min": 0, "minimum": 0, "nothing": 0}
+
+
+def _level(phrase: str | None) -> int | None:
+    """'30', 'thirty percent', 'half', 'max' -> 0..100, or None."""
+    p = (phrase or "").strip()
+    return LEVEL_WORDS[p] if p in LEVEL_WORDS else parse_percent(p)
+
+
 def _fm(pattern: str, text: str) -> re.Match | None:
     return re.fullmatch(pattern, text)
 
@@ -154,6 +164,10 @@ class Router:
         # "…so I can see both" explains why; it doesn't change what to do
         clean = re.sub(r"\s+so (that )?(i|we) (can|could)\b.*$", "", clean).strip()
         result = self._route_clean(clean, is_question)
+        if not (result.kind == ACTION and result.confidence >= self.threshold):
+            corrected = self._self_correction(clean)
+            if corrected is not None:
+                result = corrected
         if result.kind == HANDOFF and result.reason not in ("question", "sensitive request", "empty"):
             # commas separate steps too ("open spotify, move it left and maximise it")
             split_text = normalise(text.replace(",", " and then "))[0]
@@ -183,6 +197,29 @@ class Router:
             if r is not None:
                 return r
         return _handoff("no matching command")
+
+    # ------------------------------------------------------------------ self-correction
+    CORRECTION = re.compile(r"\b(?:no wait|no sorry|no no|sorry|i mean|i meant|actually|wait|scratch that|no)\b\s*")
+
+    def _self_correction(self, t: str) -> RouteResult | None:
+        """'open youtube no spotify' -> open spotify; 'close chrome actually close spotify' -> close spotify."""
+        marks = [m for m in self.CORRECTION.finditer(t) if m.start() > 0]
+        if not marks:
+            return None
+        last = marks[-1]
+        head, tail = t[:last.start()].strip(), t[last.end():].strip()
+        if not tail or not head:
+            return None
+        candidates = [tail]
+        verb = re.match(r"^(open|launch|start|close|quit|play|go to|switch to|move \w+ to|snap \w+|"
+                        r"set (the )?volume to|volume|brightness|timer( for)?|type|press|search( for)?)\b", head)
+        if verb:
+            candidates.append(f"{verb.group(0)} {tail}")
+        for cand in candidates:
+            r = self._route_clean(cand, False)
+            if r.kind == ACTION and r.confidence >= self.threshold:
+                return r
+        return None
 
     # ------------------------------------------------------------------ sequences
     def _sequence(self, t: str) -> RouteResult | None:
@@ -228,9 +265,18 @@ class Router:
 
     # ------------------------------------------------------------------ intents
     def _undo(self, t: str):
-        if _fm(r"(undo|reverse|take back|cancel)( (that|it|this|the last (thing|action|one|command)|"
-               r"what you (just )?did))?|take (that|it) back", t):
+        if _fm(r"(undo|reverse|take back)( (that|it|this|the last (thing|action|one|command)|"
+               r"what you (just )?did))?|take (that|it) back|cancel (that|it|the last (thing|one))", t):
             return _act("undo")
+        if _fm(r"never ?mind|forget it|cancel|nothing|no thanks|no thank you|that's (all|it)|stop listening|"
+               r"ignore (that|me)", t):
+            return _act("dismiss", reply="Okay.")
+        if _fm(r"thanks( a lot| so much| mate)?|thank you( so much| very much)?|cheers|ta|nice one", t):
+            return _act("dismiss", reply="Any time.")
+        if _fm(r"(hi|hello|hey|hiya|good (morning|afternoon|evening))( there| companion)?", t):
+            return _act("dismiss", reply="Hi. What can I do?")
+        if _fm(r"(good job|well done|nice|perfect|great|awesome|brilliant|lovely)( work| one)?", t):
+            return _act("dismiss", reply="Glad that worked.")
         return None
 
     def _media(self, t: str):
@@ -251,30 +297,34 @@ class Router:
         if _fm(r"unmute( (the )?(sound|audio|volume|pc|computer|laptop|it|this))?", t):
             return _act("media", action="unmute")
 
-        m = (_fm(r"(turn |crank )?(it|the volume|the sound|the music|volume|sound) (?P<dir>up|down)"
-                 r"( (by )?(?P<n>.+))?", t)
-             or _fm(r"(turn|crank) (?P<dir>up|down) (it|the volume|the sound|the music|volume)"
-                    r"( (by )?(?P<n>.+))?", t))
+        sizes = {"a bit": 5, "a little": 5, "a little bit": 5, "slightly": 5, "a touch": 5, "a lot": 20, "loads": 20}
+        target = r"(it|the volume|the sound|the music|volume|sound)"
+        m = (_fm(rf"(turn |crank |put |bring )?{target} (?P<dir>up|down)( (?P<to>to )?(by )?(?P<n>.+))?", t)
+             or _fm(rf"(turn|crank|put|bring) (?P<dir>up|down) {target}( (?P<to>to )?(by )?(?P<n>.+))?", t)
+             or _fm(r"(?P<dir>increase|raise|lower|decrease|reduce) (the )?(volume|sound)( (?P<to>to )?(by )?(?P<n>.+))?", t))
         if m:
-            step = parse_percent(m["n"]) if m["n"] else 10
+            n = (m["n"] or "").strip()
+            up = m["dir"] in ("up", "increase", "raise")
+            if m["to"]:                                   # "turn it down to 30" sets the level
+                level = _level(n)
+                return _act("media", action="volume_set", level=level) if level is not None \
+                    else _handoff("unclear volume level")
+            step = sizes.get(n) or (parse_percent(n) if n else 10)
             if step is None:
                 return _handoff("unclear volume step")
-            return _act("media", action="volume_step", delta=step if m["dir"] == "up" else -step)
-        m = _fm(r"(make it |a bit |a little )?(?P<dir>louder|quieter|softer)( please)?", t)
-        if m:
-            return _act("media", action="volume_step", delta=10 if m["dir"] == "louder" else -10)
-        m = _fm(r"(increase|raise|lower|decrease|reduce) (the )?volume( (by )?(?P<n>.+))?", t)
-        if m:
-            step = parse_percent(m["n"]) if m["n"] else 10
-            if step is None:
-                return _handoff("unclear volume step")
-            up = t.startswith(("increase", "raise"))
             return _act("media", action="volume_step", delta=step if up else -step)
+        m = _fm(r"((make|turn|get) (it|this|that|the (volume|sound|music)) )?(?P<size>a (little )?bit |a little |"
+                r"slightly |a touch |a lot |much |way |even |bit |little )?(?P<dir>louder|quieter|softer|lower|higher)"
+                r"( (still|again))?", t)
+        if m and (m["dir"] in ("louder", "quieter", "softer") or re.search(r"\b(volume|sound|music)\b", t)):
+            size = (m["size"] or "").strip()
+            step = 20 if size in ("a lot", "much", "way") else 5 if size in ("a bit", "a little bit", "a little",
+                                                                             "slightly", "a touch", "bit", "little") else 10
+            return _act("media", action="volume_step", delta=step if m["dir"] in ("louder", "higher") else -step)
         m = _fm(r"(set |turn |put )?(the )?(volume|sound)( (to|at))? (?P<n>.+)", t) or \
             _fm(r"(?P<n>.+?) volume", t)
         if m:
-            words = {"max": 100, "maximum": 100, "full": 100, "half": 50, "zero": 0, "min": 0, "minimum": 0}
-            level = words.get(m["n"].strip()) if m["n"].strip() in words else parse_percent(m["n"])
+            level = _level(m["n"])
             if level is None:
                 if t.startswith(("set", "turn", "put", "volume", "sound")):
                     return _handoff("unclear volume level")
@@ -332,16 +382,29 @@ class Router:
         m = _fm(r"(?P<verb>enable|disable) (the )?(?P<radio>wifi|bluetooth)", t)
         if m:
             return _act("system", action="radio", radio=m["radio"], on=m["verb"] == "enable")
-        m = _fm(r"(set |turn |put )?(the )?(screen )?brightness( (to|at))? (?P<n>.+)", t)
+        bright = r"(the )?(screen |display )?brightness( of the (screen|display))?"
+        m = (_fm(rf"(turn |put |bring )?{bright} (?P<dir>up|down)( (?P<to>to )?(by )?(?P<n>.+))?", t)
+             or _fm(rf"(?P<dir>turn up|turn down|lower|reduce|decrease|raise|increase) {bright}"
+                    rf"( (?P<to>to )?(by )?(?P<n>.+))?", t))
         if m:
-            if m["n"] in ("up", "down"):
-                return _act("system", action="brightness_step", delta=10 if m["n"] == "up" else -10)
-            level = parse_percent(m["n"])
+            n = (m["n"] or "").strip()
+            up = m["dir"] in ("up", "turn up", "raise", "increase")
+            if m["to"]:
+                level = _level(n)
+                return _act("system", action="brightness_set", level=level) if level is not None \
+                    else _handoff("unclear brightness level")
+            step = {"a bit": 5, "a little": 5, "slightly": 5, "a lot": 20}.get(n) or (parse_percent(n) if n else 10)
+            if step is None:
+                return _handoff("unclear brightness step")
+            return _act("system", action="brightness_step", delta=step if up else -step)
+        m = _fm(rf"(set |turn |put )?{bright}( (to|at))? (?P<n>.+)", t)
+        if m:
+            level = _level(m["n"])
             if level is None:
                 return _handoff("unclear brightness level")
             return _act("system", action="brightness_set", level=level)
-        m = _fm(r"(turn |make )?(the )?(screen |brightness )?(?P<dir>brighter|dimmer|up the brightness|"
-                r"down the brightness)( the screen)?|dim the screen", t)
+        m = _fm(r"(turn |make )?(it |the )?(screen |display |brightness )?(?P<dir>brighter|dimmer|darker|"
+                r"up the brightness|down the brightness)( the (screen|display))?|dim the (screen|display)", t)
         if m:
             up = "bright" in t and "dim" not in t and "down" not in t
             return _act("system", action="brightness_step", delta=10 if up else -10)

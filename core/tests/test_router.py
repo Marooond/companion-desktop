@@ -432,3 +432,48 @@ def test_play_then_other_action(router):
 def test_sequence_with_unknown_part_goes_to_claude(router):
     handoff(router, "open spotify and make me a sandwich")
     handoff(router, "minimise this and email tom")
+
+
+# ---- loose spoken phrasing found in voice testing ----
+
+@pytest.mark.parametrize("text,level", [
+    ("turn the volume down to thirty", 30), ("turn it down to half", 50), ("lower the volume to 10", 10),
+    ("turn it up to eighty", 80), ("set the volume to half", 50), ("volume max", 100),
+])
+def test_volume_down_to_sets_the_level(router, text, level):
+    check(router, text, "media", action="volume_set", level=level)
+
+
+@pytest.mark.parametrize("text,delta", [
+    ("make it a bit louder", 5), ("a little quieter", -5), ("even louder", 10), ("turn it down a bit", -5),
+    ("turn up the volume a lot", 20), ("make the music quieter", -10), ("make the volume lower", -10),
+])
+def test_volume_loose_steps(router, text, delta):
+    check(router, text, "media", action="volume_step", delta=delta)
+
+
+def test_make_it_lower_is_ambiguous(router):
+    assert not router.route("make it lower").is_action      # volume? brightness? a window? Claude decides
+
+
+@pytest.mark.parametrize("text,action,value", [
+    ("lower the brightness", "brightness_step", -10), ("raise the brightness a bit", "brightness_step", 5),
+    ("turn the brightness down to 30", "brightness_set", 30), ("set brightness to max", "brightness_set", 100),
+    ("make it brighter", "brightness_step", 10), ("make the screen darker", "brightness_step", -10),
+])
+def test_brightness_loose(router, text, action, value):
+    r = router.route(text)
+    assert r.intent == "system" and r.slots["action"] == action
+    assert r.slots.get("delta", r.slots.get("level")) == value
+
+
+@pytest.mark.parametrize("text", ["And do that.", "and do it", "Undo that."])
+def test_misheard_undo(router, text):
+    check(router, text, "undo")
+
+
+@pytest.mark.parametrize("text,intent", [
+    ("and then open notepad", "open_app"), ("then close it", "close"), ("also mute it", "media"),
+])
+def test_follow_up_openers(router, text, intent):
+    assert router.route(text).intent == intent

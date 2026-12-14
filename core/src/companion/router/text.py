@@ -12,12 +12,14 @@ GLOBAL_REPLACEMENTS = [
     (r"\bwi[\s-]?fi\b", "wifi"),
     (r"\bper cent\b", "percent"),
     (r"\bvolume's\b", "volume"),
+    (r"^(and|un|on|an) do (that|it|this|the last one)\b", r"undo \2"),   # "undo" is often heard as "and do"
 ]
 
 POLITE_PREFIXES = [
     "please", "can you", "could you", "would you", "will you", "can u", "could u",
     "i want you to", "i'd like you to", "i would like you to", "go ahead and", "just",
-    "okay", "ok", "hey", "um", "uh", "so",
+    "okay", "ok", "hey", "um", "uh", "erm", "er", "hmm", "so", "actually", "wait", "oh",
+    "alright", "and then", "and", "now", "then", "also",
 ]
 POLITE_SUFFIXES = ["please", "for me", "thanks", "thank you", "now", "right now", "cheers"]
 
