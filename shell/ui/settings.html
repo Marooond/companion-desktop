@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Companion Settings</title>
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <div class="wiz-top" id="wiz-top">
+    <div class="wiz-row">
+      <span id="wiz-step">Step 1 of 15</span>
+      <span class="spacer"></span>
+      <button class="btn ghost" id="wiz-skip-all" type="button">Skip setup and use the defaults</button>
+    </div>
+    <div class="progress"><i id="wiz-bar"></i></div>
+  </div>
+
+  <div class="app">
+    <nav class="side" aria-label="Settings sections">
+      <div class="brand"><canvas id="brand-orb" aria-hidden="true"></canvas><b>Settings</b></div>
+      <div class="nav" id="nav"></div>
+      <div class="side-foot"><button class="btn ghost" id="rerun" type="button">Run setup again</button></div>
+    </nav>
+    <main class="main" id="main" tabindex="-1">
+      <div class="page" id="page" aria-live="polite"></div>
+    </main>
+  </div>
+
+  <div class="wiz-foot">
+    <div class="wiz-row">
+      <button class="btn ghost" id="wiz-back" type="button">Back</button>
+      <span class="spacer"></span>
+      <button class="btn ghost" id="wiz-skip" type="button">Skip this step</button>
+      <button class="btn primary" id="wiz-next" type="button">Continue</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="vendor/orb-engine.js"></script>
+  <script src="settings-model.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>
