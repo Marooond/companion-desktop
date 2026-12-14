@@ -1,0 +1,321 @@
+"""Router intent matching (SPEC Part B), including misheard speech."""
+
+import pytest
+
+from companion.router.text import normalise, parse_duration, parse_number, parse_percent
+
+
+def check(router, text, intent, **slots):
+    r = router.route(text)
+    assert r.is_action, f"{text!r} was handed off: {r.reason}"
+    assert r.intent == intent, f"{text!r} -> {r.intent} {r.slots}"
+    for k, v in slots.items():
+        assert r.slots.get(k) == v, f"{text!r}: slot {k}={r.slots.get(k)!r}, expected {v!r}"
+    assert r.confidence >= 0.85
+    return r
+
+
+def handoff(router, text):
+    r = router.route(text)
+    assert not r.is_action, f"{text!r} should go to Claude but routed to {r.intent} {r.slots}"
+    return r
+
+
+# ---------------------------------------------------------------- open_site / open_app
+@pytest.mark.parametrize("text", [
+    "open youtube", "Open YouTube.", "go to youtube", "open you tube", "please open youtube for me",
+    "can you open youtube", "open yutube",
+])
+def test_open_youtube(router, text):
+    check(router, text, "open_site", site="youtube", url="https://www.youtube.com")
+
+
+@pytest.mark.parametrize("text", ["open you too", "Open you too.", "go to you too", "open u tube"])
+def test_misheard_youtube(router, text):
+    check(router, text, "open_site", site="youtube")
+
+
+@pytest.mark.parametrize("text,site", [
+    ("go to gmail", "gmail"), ("open g mail", "gmail"), ("open gee mail", "gmail"),
+    ("open my email", "gmail"), ("go to git hub", "github"), ("open red it", "reddit"),
+    ("open net flicks", "netflix"), ("open chat gpt", "chatgpt"), ("visit wikipedia", "wikipedia"),
+])
+def test_open_site_variants(router, text, site):
+    check(router, text, "open_site", site=site)
+
+
+def test_open_url(router):
+    check(router, "go to bbc.co.uk/sport", "open_site", url="https://bbc.co.uk/sport")
+
+
+@pytest.mark.parametrize("text,app", [
+    ("open spotify", "Spotify"), ("launch vs code", "Visual Studio Code"),
+    ("open v s code", "Visual Studio Code"), ("launch visual studio code", "Visual Studio Code"),
+    ("open chrome", "Google Chrome"), ("start discord", "Discord"), ("open spot if i", "Spotify"),
+    ("open disc cord", "Discord"), ("open calculator", "Calculator"), ("open calc", "Calculator"),
+    ("open the notepad app", "Notepad"), ("switch to edge", "Microsoft Edge"),
+    ("show me my files", "File Explorer"), ("open spottify", "Spotify"), ("open notpad", "Notepad"),
+])
+def test_open_app(router, text, app):
+    check(router, text, "open_app", app=app)
+
+
+def test_app_wins_over_site_with_same_name(router):
+    check(router, "open spotify", "open_app", app="Spotify")
+    check(router, "open the spotify website", "open_site", site="spotify")
+    check(router, "go to discord in the browser", "open_site", site="discord")
+
+
+@pytest.mark.parametrize("text", [
+    "open the thing from yesterday", "open chrome and spotify", "open my essay",
+])
+def test_open_unknown_or_compound_goes_to_claude(router, text):
+    handoff(router, text)
+
+
+# ---------------------------------------------------------------- play
+@pytest.mark.parametrize("text,query", [
+    ("play lofi hip hop on youtube", "lofi hip hop"),
+    ("open youtube and play cat videos", "cat videos"),
+    ("open you too and play minecraft music", "minecraft music"),
+    ("play bohemian rhapsody on you too", "bohemian rhapsody"),
+    ("go to youtube and then play the news", "the news"),
+])
+def test_play_youtube(router, text, query):
+    check(router, text, "play_youtube", query=query)
+
+
+@pytest.mark.parametrize("text,query", [
+    ("play bohemian rhapsody on spotify", "bohemian rhapsody"),
+    ("open spotify and play taylor swift", "taylor swift"),
+    ("play you too on spotify", "you too"),  # the band U2, not YouTube
+    ("play don't stop me now on spot if i", "don't stop me now"),
+])
+def test_play_spotify(router, text, query):
+    check(router, text, "play_spotify", query=query)
+
+
+def test_play_without_platform_uses_default_music_app(router):
+    check(router, "play some jazz", "play_default", query="some jazz")
+
+
+def test_play_with_extra_conditions_goes_to_claude(router):
+    handoff(router, "play lofi on youtube and then dim the screen")
+    handoff(router, "play something on my phone")
+
+
+# ---------------------------------------------------------------- media
+@pytest.mark.parametrize("text,action", [
+    ("pause", "pause"), ("pause the music", "pause"), ("stop the video", "pause"),
+    ("play", "play"), ("resume", "play"), ("unpause", "play"), ("play music", "play"),
+    ("next", "next"), ("skip", "next"), ("skip this song", "next"), ("next track", "next"),
+    ("previous song", "previous"), ("play the previous track", "previous"), ("go back a song", "previous"),
+    ("mute", "mute"), ("mute the sound", "mute"), ("unmute", "unmute"),
+])
+def test_media_actions(router, text, action):
+    check(router, text, "media", action=action)
+
+
+@pytest.mark.parametrize("text,level", [
+    ("volume 30", 30), ("volume thirty", 30), ("set volume to 45", 45), ("volume to 80 percent", 80),
+    ("set the volume to twenty five", 25), ("volume 30%", 30), ("max volume", 100), ("volume per cent 5", None),
+])
+def test_volume_set(router, text, level):
+    if level is None:
+        handoff(router, text)
+    else:
+        check(router, text, "media", action="volume_set", level=level)
+
+
+@pytest.mark.parametrize("text,delta", [
+    ("volume up", 10), ("turn it up", 10), ("turn the volume down", -10), ("louder", 10),
+    ("quieter", -10), ("volume up by 20", 20), ("turn up the volume", 10), ("lower the volume", -10),
+])
+def test_volume_step(router, text, delta):
+    check(router, text, "media", action="volume_step", delta=delta)
+
+
+# ---------------------------------------------------------------- windows
+@pytest.mark.parametrize("text,monitor", [
+    ("move this to my main monitor", "main"), ("move this to the other screen", "other"),
+    ("move it to the left monitor", "left"), ("send this to my right screen", "right"),
+    ("put this on the second monitor", "2"), ("move this to monitor 2", "2"),
+    ("move this to the primary display", "main"), ("move this to my laptop screen", "alias:laptop"),
+    ("move it over to the left", "left"),
+])
+def test_window_move_active(router, text, monitor):
+    check(router, text, "window_move", monitor=monitor, window="active")
+
+
+def test_window_move_named_app(router):
+    check(router, "move spotify to the other monitor", "window_move", app="Spotify", monitor="other")
+    check(router, "move vs code to my main screen", "window_move", app="Visual Studio Code")
+
+
+def test_window_move_to_unknown_place_goes_to_claude(router):
+    handoff(router, "move this to the kitchen")
+    handoff(router, "move my essay to documents")
+
+
+@pytest.mark.parametrize("text,mode", [
+    ("snap left", "left"), ("snap this to the right", "right"), ("snap it left", "left"),
+    ("move this to the left half", "left"), ("split screen", "split"),
+    ("split screen these two", "split"), ("put these two side by side", "split"),
+])
+def test_window_snap(router, text, mode):
+    check(router, text, "window_snap", mode=mode)
+
+
+def test_snap_named_app(router):
+    check(router, "snap chrome to the left", "window_snap", mode="left", app="Google Chrome")
+
+
+@pytest.mark.parametrize("text", ["close this", "close it", "close the window", "close this window"])
+def test_close_active(router, text):
+    check(router, text, "close", window="active")
+
+
+def test_close_named_app(router):
+    check(router, "close chrome", "close", window="app", app="Google Chrome")
+    check(router, "quit spotify", "close", app="Spotify")
+
+
+@pytest.mark.parametrize("text", ["close all windows", "close everything", "close this tab"])
+def test_close_bulk_or_tabs_goes_to_claude(router, text):
+    handoff(router, text)
+
+
+# ---------------------------------------------------------------- layouts
+def test_layouts(router):
+    check(router, "study mode", "layout", action="restore", name="study")
+    check(router, "load my work layout", "layout", action="restore", name="work")
+    check(router, "save this layout as gaming", "layout", action="save", name="gaming")
+    check(router, "remember this setup as coding mode", "layout", action="save", name="coding")
+    r = handoff(router, "gaming mode")
+    assert "no saved layout" in r.reason
+
+
+# ---------------------------------------------------------------- search
+def test_quick_search(router):
+    check(router, "search best pizza in oxford", "quick_search", query="best pizza in oxford")
+    check(router, "google rust lifetimes", "quick_search", query="rust lifetimes")
+    check(router, "look up the weather", "quick_search", query="the weather")
+    handoff(router, "search for cat videos on youtube")
+
+
+# ---------------------------------------------------------------- timers
+@pytest.mark.parametrize("text,seconds", [
+    ("timer 10 minutes", 600), ("set a timer for ten minutes", 600), ("10 minute timer", 600),
+    ("remind me in 20 mins", 1200), ("set a timer for an hour and a half", 5400),
+    ("timer for half an hour", 1800), ("set a timer for 90 seconds", 90),
+    ("timer for 1 hour 15 minutes", 4500), ("set a timer for twenty five minutes", 1500),
+])
+def test_timer(router, text, seconds):
+    check(router, text, "timer", seconds=seconds)
+
+
+def test_reminder_label(router):
+    check(router, "remind me in 20 minutes to take the pizza out", "timer", seconds=1200,
+          label="take the pizza out")
+    check(router, "remind me to check in with tom in 10 minutes", "timer", seconds=600,
+          label="check in with tom")
+
+
+def test_reminder_with_clock_time_goes_to_claude(router):
+    handoff(router, "remind me at 5pm to call mum")
+    handoff(router, "remind me tomorrow")
+
+
+# ---------------------------------------------------------------- system
+@pytest.mark.parametrize("text,slots", [
+    ("lock pc", {"action": "lock"}), ("lock my computer", {"action": "lock"}), ("lock", {"action": "lock"}),
+    ("bluetooth on", {"action": "radio", "radio": "bluetooth", "on": True}),
+    ("turn off wifi", {"action": "radio", "radio": "wifi", "on": False}),
+    ("wi-fi off", {"action": "radio", "radio": "wifi", "on": False}),
+    ("turn the blue tooth off", {"action": "radio", "radio": "bluetooth", "on": False}),
+    ("disable bluetooth", {"action": "radio", "radio": "bluetooth", "on": False}),
+    ("brightness 50", {"action": "brightness_set", "level": 50}),
+    ("set brightness to seventy", {"action": "brightness_set", "level": 70}),
+    ("brightness up", {"action": "brightness_step", "delta": 10}),
+    ("dim the screen", {"action": "brightness_step", "delta": -10}),
+    ("make the screen brighter", {"action": "brightness_step", "delta": 10}),
+])
+def test_system(router, text, slots):
+    check(router, text, "system", **slots)
+
+
+# ---------------------------------------------------------------- screenshot
+@pytest.mark.parametrize("text,slots", [
+    ("screenshot this", {"target": "window"}), ("take a screenshot", {"target": "window"}),
+    ("screen shot this", {"target": "window"}),
+    ("screenshot main monitor", {"target": "monitor", "monitor": "main"}),
+    ("screenshot the other screen", {"target": "monitor", "monitor": "other"}),
+    ("screenshot everything", {"target": "all"}),
+    ("screenshot my screen", {"target": "monitor", "monitor": "current"}),
+])
+def test_screenshot(router, text, slots):
+    check(router, text, "screenshot", **slots)
+
+
+# ---------------------------------------------------------------- persona
+def test_persona(router):
+    check(router, "talk faster", "persona_simple", key="voice.speed", delta=0.1)
+    check(router, "speak a bit slower", "persona_simple", key="voice.speed", delta=-0.1)
+    check(router, "be purple", "persona_simple", key="orb.resting_colour", value="#A47CFF")
+    check(router, "change your colour to green", "persona_simple", key="orb.resting_colour")
+    handoff(router, "be nicer to me")
+
+
+# ---------------------------------------------------------------- undo
+@pytest.mark.parametrize("text", ["undo", "undo that", "undo it", "take that back", "undo what you just did"])
+def test_undo(router, text):
+    check(router, text, "undo")
+
+
+# ---------------------------------------------------------------- always to Claude
+@pytest.mark.parametrize("text", [
+    "what's this error", "how old is yone", "what's on my other monitor?",
+    "email my lecturer saying i'll be late", "delete my downloads folder",
+    "fill in the society sign up form", "order the same phone charger again on amazon",
+    "send this to tom", "uninstall steam", "type my password", "summarise what i copied",
+    "make this formal", "", "   ",
+])
+def test_goes_to_claude(router, text):
+    handoff(router, text)
+
+
+def test_low_confidence_goes_to_claude(router):
+    r = handoff(router, "open spaghetti")
+    assert r.reason
+
+
+def test_ambiguous_app_goes_to_claude(router):
+    # "microsoft" is part of both "Microsoft Edge" and "Microsoft Teams"
+    r = handoff(router, "open microsoft")
+    assert "ambiguous" in r.reason
+
+
+# ---------------------------------------------------------------- parsers
+def test_normalise_strips_politeness_and_flags_questions():
+    assert normalise("Could you please open Spotify for me?")[0] == "open spotify"
+    assert normalise("what time is it")[1] is True
+    assert normalise("open spotify")[1] is False
+
+
+@pytest.mark.parametrize("phrase,value", [
+    ("30", 30), ("thirty", 30), ("thirty five", 35), ("twenty-five", 25), ("a hundred", 100),
+    ("2.5", 2.5), ("banana", None),
+])
+def test_parse_number(phrase, value):
+    assert parse_number(phrase) == value
+
+
+def test_parse_percent_bounds():
+    assert parse_percent("150") is None
+    assert parse_percent("to 30%") == 30
+
+
+def test_parse_duration_rejects_junk():
+    assert parse_duration("ten bananas") is None
+    assert parse_duration("tomorrow") is None
+    assert parse_duration("10m") == 600
