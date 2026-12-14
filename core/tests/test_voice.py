@@ -412,7 +412,7 @@ def test_stt_prompt_adds_names_once():
     from companion.voice.stt import PROMPT, stt_prompt
     assert stt_prompt([]) == PROMPT
     p = stt_prompt(["Obsidian", "obsidian", "Veritasium", ""])
-    assert p.endswith("Names: Obsidian, Veritasium.")
+    assert p == "Obsidian, Veritasium. " + PROMPT
 
 
 # ---------------------------------------------------------------- GPU speech recognition

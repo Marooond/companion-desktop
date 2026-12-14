@@ -851,6 +851,7 @@
   };
 
   SCREENS.performance = function (page) {
+    var sp = snap.meta.speech;
     var boot = h('button', { class: 'switch', role: 'switch', type: 'button', 'aria-checked': 'false', 'aria-label': 'Start with Windows', disabled: true });
     invoke('autostart_get').then(function (onNow) { boot.setAttribute('aria-checked', String(onNow)); boot.disabled = false; });
     boot.onclick = function () {
@@ -871,8 +872,16 @@
     append(page, card('Performance',
       row('Mode', null, seg('performance.mode', modes.map(function (x) { return [x[0], x[1]]; }), setDesc)),
       h('div', { class: 'row' }, desc),
-      row('Keep the speech model loaded', 'Faster first reply, about 300 MB more memory.', toggle('performance.keep_stt_loaded'))));
+      row('Keep the speech model loaded', sp && sp.device === 'cuda' ? 'Faster first reply; keeps about 1.2 GB of graphics memory in use.' :
+        'Faster first reply, about 300 MB more memory.', toggle('performance.keep_stt_loaded')),
+      row('Speech recognition', 'Eco keeps it on the processor to save battery.', h('span', { class: 'value', text: speechText(sp) }))));
   };
+
+  function speechText(sp) {
+    if (!sp) return 'Voice is off';
+    if (sp.device === 'cuda') return sp.model + ' on your graphics card';
+    return sp.model + (sp.second ? ', then ' + sp.second + ' when unsure,' : '') + ' on the processor';
+  }
 
   SCREENS.done = function (page) {
     var c = h('canvas', { 'aria-hidden': 'true' });

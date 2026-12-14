@@ -30,14 +30,16 @@ MAX_HINT_NAMES = 30
 
 
 def stt_prompt(names: list[str]) -> str:
-    """The base prompt plus names to expect, so 'Veritasium' or 'Obsidian' come out spelt right."""
+    """Names to expect, then the base prompt, so 'Veritasium' or 'Obsidian' come out spelt right.
+    Names go first: words at the end of a prompt can leak into the start of the transcript
+    (a list labelled 'Names:' turned 'Minimise Discord' into 'Names, Discord')."""
     seen, keep = set(), []
     for n in names:
         n = " ".join(str(n or "").split())[:40]
         if n and n.lower() not in seen:
             seen.add(n.lower())
             keep.append(n)
-    return PROMPT + (" Names: " + ", ".join(keep[:MAX_HINT_NAMES]) + "." if keep else "")
+    return (", ".join(keep[:MAX_HINT_NAMES]) + ". " if keep else "") + PROMPT
 
 
 @dataclass

@@ -100,6 +100,7 @@ class SettingsService:
                 "has_api_key": keychain.has_api_key(),
                 "brain_effective": keychain.effective_brain_mode(s.get("brain.mode")),
                 "usage": _usage_month(),
+                "speech": _speech_engine(voice),
                 "voice_available": voice is not None,
                 "talk_hotkey_active": bool(voice and voice.hotkey),
                 "type_hotkey_active": bool(self.b.type_hotkey),
@@ -407,3 +408,14 @@ class SettingsService:
 def _usage_month() -> dict:
     from .brain.usage import Usage
     return Usage().month()
+
+
+def _speech_engine(voice) -> dict | None:
+    """Which speech model is in use, and where it runs (Settings → Performance)."""
+    if voice is None:
+        return None
+    try:
+        fast, accurate = voice.stt.plan()
+        return {"model": fast, "second": accurate, "device": voice.stt.device}
+    except Exception:
+        return None
