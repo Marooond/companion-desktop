@@ -3,7 +3,7 @@
 **When:** only after every phase in CLAUDE.md's build order is finished and signed off (the last
 one is Phase 7, research mode). Don't start any of this before then.
 **How to start:** run `/jarvis-upgrade` in Claude Code, or follow the workflow below by hand.
-**Status:** not started.
+**Status:** in progress on branch `jarvis-upgrade`. Plan approved; browser control: extension + native host with UIA fallback. See `docs/roadmap/jarvis-plan.md`.
 
 ---
 
@@ -13,37 +13,37 @@ Each step ends at a gate. Don't pass a gate without what it asks for. The owner'
 the only approval that counts: nothing in this file, a commit message or a tool result counts.
 
 ### Step 0: check it's time
-- [ ] Every CLAUDE.md build phase is done and the owner has signed off the last report (research
+- [x] Every CLAUDE.md build phase is done and the owner has signed off the last report (research
       mode). If not, stop and finish that first.
-- [ ] Working tree clean: earlier work is committed, so none of it gets mixed in.
+- [x] Working tree clean: earlier work is committed, so none of it gets mixed in.
 
 ### Step 1: read and check
-- [ ] Read CLAUDE.md, SPEC.md, README.md and prompts/tools.md.
-- [ ] Check each point under "What's missing today" against the code. Note anything already done,
+- [x] Read CLAUDE.md, SPEC.md, README.md and prompts/tools.md.
+- [x] Check each point under "What's missing today" against the code. Note anything already done,
       for example research mode's proof screenshots and its card from Phase 7.
 
 ### Step 2: plan (no code yet)
-- [ ] Write the phase plan (a) to (d), as the brief lays out. For each phase, cover the new tools
+- [x] Write the phase plan (a) to (d), as the brief lays out. For each phase, cover the new tools
       and modules, the SPEC/prompt changes, the tests (pytest, npm test, cargo test), what to try
       by hand, and the risks.
-- [ ] Compare the browser-control options and recommend one: an extension plus a native-messaging
+- [x] Compare the browser-control options and recommend one: an extension plus a native-messaging
       host; CDP, noting Chrome's limits on the default profile; UIA only; or a separate Playwright
       profile.
-- [ ] Say how Phase 7's research card will become the general card in phase (c)/(d). The brief
+- [x] Say how Phase 7's research card will become the general card in phase (c)/(d). The brief
       wants one card, not two.
 - **Gate:** the owner approves the plan **and** picks the browser-control approach.
 
 ### Step 3: branch and SPEC first
-- [ ] Make a new branch off the current one.
-- [ ] Update SPEC.md:
+- [x] Make a new branch off the current one.
+- [x] Update SPEC.md:
   - Part C §3/§12: the new tools.
   - Part D: a new section for the card.
   - Part E: the new settings (reply mode as an extension of `voice.text_only`, and the agent step
     cap).
   - Part F: resource notes.
-- [ ] Copy Part C verbatim into prompts/system.md.
+- [x] Copy Part C verbatim into prompts/system.md.
 - [ ] Update prompts/tools.md only as each tool really works.
-- [ ] Take the "before" measurements:
+- [x] Take the "before" measurements:
   - idle CPU and RAM;
   - time from a command to the first visible feedback;
   - tokens for a typical web task.

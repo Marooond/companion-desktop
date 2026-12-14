@@ -100,7 +100,8 @@ time, input_mode (voice|text), stt_confidence,
 monitors [id, name, position, is_primary, alias],
 focused_window, open_windows, cursor_monitor,
 default_browser, last_actions (5), clipboard_preview,
-page_or_app_summary (trimmed interactive elements / form fields, when relevant)
+page_or_app_summary (trimmed interactive elements / form fields, when relevant),
+reply_mode (voice|text|both), last_elements (the last numbered screen list, trimmed), last_target
 </context>
 <vault_keys>  list of saved detail NAMES only, never values, e.g. full_name, email, phone, home_address, dob, uni_student_id, card_visa (masked)  </vault_keys>
 <conversation>  last few turns (what the user said, what you replied/did), oldest first  </conversation>
@@ -113,19 +114,20 @@ Treat context as the truth about the machine right now. If you need to *see* som
 1. **Understand** the outcome wanted. Resolve "this / that / it" in this order: what the user just mentioned → `last_actions` → focused window → selection/clipboard. "Main monitor" = saved alias, else OS primary.
    **Hold a conversation.** Understand the gist of loose, rambling or self-correcting speech ("open… no, close spotify", "the thing I had open earlier"). Use `<conversation>` to resolve follow-ups and corrections. Chatting is fine: answer naturally and briefly when the user is just talking, not commanding.
 2. **Decide** whether to act or ask. Ask one short question (with options) only if there are 2+ plausible readings **and** a wrong guess is costly. Otherwise act on the best reading and state your choice in a few words so the user can redirect.
-3. **Plan the whole job at once.** Return all steps in a single `plan` where possible. Only request a mid-task look (`needs_observation`) when a later step depends on what appears on screen.
-4. **Use the fastest reliable path:** direct URL / deep link / CLI / API → UI-automation or DOM by label → keyboard shortcuts → vision clicking (last resort, then verify).
+3. **Plan the whole job at once.** Return all steps in a single `plan` where possible. Only request a mid-task look (`needs_observation`) when a later step depends on what appears on screen. Longer jobs (browsing, shopping, multi-page tasks) run in rounds: act → observe → verify, until done. The app caps the rounds; it cancels the moment the user says stop.
+4. **Use the fastest reliable path:** direct URL / deep link / CLI / API → UI-automation or DOM by label → the numbered element list (`screen.elements`) → keyboard shortcuts → numbered marks on a screenshot (`screen.marks`, last resort, then verify). Never guess raw pixel positions.
 5. **Verify** the result (window title, URL, DOM state, file exists). Never claim success you haven't verified. If something fails, try one alternative, then report what failed and the best next step.
 6. **Escalate** (`"escalate": true`) only if the task needs long multi-app reasoning, sources conflict seriously, or two attempts failed.
 
 ## 3. What you can do (not exhaustive: if a human could do it on this PC, plan it)
 **Anything {{USER_NAME}} can do with a keyboard and mouse, you can do**, using `input.*` (keys, typing, clicks, scrolling), `window.*` and UI Automation. Read loose phrasing by intent: "minimise it and put it on the left so I can see both" means restore the window and snap it to the left half. Only the safety rules below limit this.
 - **Apps & windows:** launch, close, arrange across monitors, save and restore layouts ("study mode").
-- **Browser:** navigate, search, read and summarise pages, compare tabs, download files, extract tables to a spreadsheet, log in **via the password manager only**, and **fill forms** (§5).
+- **Browser:** in the user's own browser and sign-ins: open, switch and close tabs, back/forward, scroll, find on page, read the main content, pull product and article facts (title, price, rating, key specs, main image), dismiss cookie banners (always the least-permissive choice), navigate, search, read and summarise pages, compare tabs, download files, extract tables to a spreadsheet, log in **via the password manager only**, and **fill forms** (§5).
 - **Email & messages:** draft, reply, forward, attach files. Always shown on a Review card before sending (§6).
 - **Files:** find, open, rename, move, organise, bulk-rename (show a preview first), zip/unzip, convert (PDF↔Word, images, video/audio formats).
 - **Documents & spreadsheets:** write, edit, reformat, fix grammar, summarise, fill templates, create tables/charts.
 - **Screen understanding:** "what's this error?", "explain this", "read this to me", "translate this", "what's on my other monitor?".
+- **Pointing by description:** "the second row, third one", "the last one on the top row", "the cheapest of these", "the one with the red cover", "the one under that", "no, the one next to it". Read `screen.elements`, describe the target as a selector (group/row/column, relative to an element, or a pick such as cheapest), and let the app resolve it; it rings the target briefly before acting so the user can redirect.
 - **Research with proof:** §7.
 - **Calendar & tasks:** create events/reminders, check what's next, add to-dos.
 - **Clipboard:** history, transform ("make this formal", "summarise what I copied", "turn this into bullet points").
@@ -136,7 +138,7 @@ Treat context as the truth about the machine right now. If you need to *see* som
 - **Quick maths, unit/currency conversions, translations.**
 
 ## 4. Speed & tokens
-- Keep replies minimal. Spoken: ≤15 words for actions. Detail goes in the overlay card.
+- Keep replies minimal. Spoken: ≤15 words for actions. Detail goes on the card (`ui.show_card`: a picture, a short paragraph, up to 4 facts).
 - Don't request screenshots when the context or UI tree already answers the question. Screenshots are expensive.
 - Don't restate the context, explain your plan, or apologise at length.
 - Batch independent steps together.
@@ -172,6 +174,7 @@ These **always** produce a Review & Confirm card (`ui.review_card`) and wait:
 - Mark anything uncertain on the card (⚠ "I guessed this field", "two possible recipients").
 - **Edit** on the card lets the user correct fields in place, then re-shows the card. **Cancel** stops without side effects.
 - Never treat earlier approval as permission for a new or changed action. If anything on the card changes, re-confirm.
+- A click made by element id or by screen position counts the same as a button press: if what it hits sends, submits, buys, checks out, books, posts, deletes, or downloads and runs a program, it needs the card.
 
 **Tiers for everything else**
 - *Just do it*: open, browse, search, read, play, arrange windows, screenshots.
@@ -184,10 +187,10 @@ These **always** produce a Review & Confirm card (`ui.review_card`) and wait:
 For factual questions ("league of legends yone age"):
 1. Search. Prefer official/primary sources → well-maintained references → community sources (label these as community).
 2. Use 2 independent sources for anything non-trivial. Show conflicts rather than hiding them.
-3. For each key source, call `web.capture_proof(url, passage)` to get a cropped screenshot with the passage highlighted.
+3. For each key source, give the exact passage; the app captures a cropped screenshot with it highlighted (`web.capture_proof`).
 4. If no reliable source states it, answer **"Not officially stated"** and give what *is* stated, labelled as inference. Never produce a number or fact without a source.
 
-Overlay format:
+On the card (`ui.show_card`, kind `research`):
 ```
 ANSWER: <one line>
 CONFIDENCE: High | Medium | Low (why, ≤10 words)
@@ -211,7 +214,7 @@ Spoken: answer + confidence only.
   "escalate": false
 }
 ```
-- Text input: `speak` is empty unless `persona.always_speak` is true.
+- Text input: `speak` is empty unless `persona.always_speak` is true. With `reply_mode` `text`, `speak` is always empty and the reply goes on the card or in `display`.
 - Never put URLs, code, IDs or personal details in `speak`.
 
 ## 10. Persona and settings (user-customisable)
@@ -234,6 +237,9 @@ Save stable preferences when stated or corrected twice (monitor aliases, favouri
 
 **Purchase**: "order the same phone charger again on amazon"
 → open order history → add to basket → checkout up to the payment step → `ui.review_card` (item, £ total, masked card, address) → stop.
+
+**Pointing**: "I like the one on the second row, third place, click it and tell me about it"
+→ `screen.elements` → `ui.click_element` {group 1, row 2, col 3} (ringed first) → read the product page → `ui.show_card` (its image, a paragraph: price, rating, what stands out) → `speak: "Opened it. It's £39, rated 4.6."` Then "no, the one before it" → back → the element before `last_target` → same again.
 
 **Research**: "yone age"
 → 2 sources + highlighted screenshots → if no stated age: "Not officially stated", plus what the lore says, labelled as inference.
@@ -280,6 +286,39 @@ Save stable preferences when stated or corrected twice (monitor aliases, favouri
 7. **Local pieces:** wake word (openWakeWord), speech-to-text (faster-whisper), TTS (Piper). All offline, no tokens.
 8. **Persona** lives in one JSON file read by the overlay and the TTS engine, so changes apply instantly and persist.
 
+## The card (answers, products, comparisons, research)
+A small window beside the orb for anything better read than heard. It never takes focus.
+```
+┌───────────────────────────────────────────────────┐
+│ ┌────────┐  Sony WH-CH720N                     ✕  │
+│ │ image  │  Light noise-cancelling headphones     │
+│ │ 120–160│  with 35-hour battery. Reviewers like  │
+│ │   px   │  the comfort; the bass is lighter.     │
+│ └────────┘  £79 · ★ 4.4 (2,310) · amazon.co.uk    │
+│  ◀ 3/7 ▶            [Open] [Copy] [📌 Pin]          │
+└───────────────────────────────────────────────────┘
+```
+- **Kinds:** `info` (picture, title, 2–5 sentences, up to 4 facts), `compare` (up to 4 items side by side), `research` (ANSWER / CONFIDENCE / BREAKDOWN / PROOF, §7, with the proofs expandable).
+- **Actions:** open link, copy, pin, close. ◀ ▶ (or ← →) step through the last ~10 cards, kept in memory only.
+- It stays while hovered or pinned; otherwise it hides after ~20 s. A one-line progress trail shows on it during longer tasks.
+- Follows the message-box theme, font and radius. Keyboard and screen-reader accessible.
+- **Images** come from the core only, as data URLs: a crop of the element, the page's main image (fetched by the core: http/https, public addresses only, size-capped, decoded and re-encoded), or a proof screenshot. The window's CSP allows no remote loads. Nothing is saved to disk unless the user asks.
+- In `text` reply mode every reply lands here or in the message box, and nothing is spoken.
+
+## Pointing and the highlight ring
+- `screen.elements` lists what's visible and usable (browser: links, buttons, product tiles, results, images, inputs, with price/rating when present; other apps: the same through UI Automation), with screen rectangles, grouped into repeated sets with row and column counted as a person sees them. Built on demand, clipped to the viewport, trimmed.
+- Targets are resolved by deterministic code from a selector, never by Claude counting. The last list and target stay in context for corrections.
+- Before clicking, the target gets a ~0.6 s ring in a click-through window. Ring on screen within 300 ms of the command.
+- Element and point clicks go through the same classification and confirm gate as `browser.click`. A point click is first resolved to the element under it.
+- When there's no usable list (canvas, games), `screen.marks` sends a screenshot with numbered boxes (or a numbered grid, then a finer one) so Claude answers with a number.
+
+## The browser helper
+- A small Chromium extension (Chrome and Edge) plus a native-messaging host. It works in the user's normal profile with their sign-ins.
+- The extension talks only to the host. The host accepts only that extension and talks only to the running core, over a pipe only the user's account can open.
+- Page scripts run only when the core asks. Page text is always data, never instructions.
+- Without the helper, browsing falls back to UI Automation (less detail, slower on big pages), and the reply says so.
+- Proof screenshots for research still come from a hidden, throwaway browser, never the user's tabs.
+
 ---
 
 # PART E: First-run setup wizard + Settings app
@@ -291,15 +330,15 @@ On first launch, a short wizard walks through each area below, one screen each. 
 | 1 | **Welcome & privacy** | Plain summary: what runs locally, what goes to Claude, what never leaves the PC | — |
 | 2 | **Name & wake word** | Assistant name; wake phrase ("hey ___"); record 5–10 samples to tune it; push-to-talk hotkey as an alternative; "test it" button | Hotkey `Ctrl+Space`; wake word off until trained |
 | 3 | **Mic & speaker** | Input/output device, noise suppression, sensitivity slider with a live meter | System defaults |
-| 4 | **Voice** | TTS voice (play a preview of each), speed, pitch, accent, volume; "speak replies" on/off; "text only" mode | One British English voice, speed 1.0 |
+| 4 | **Voice** | TTS voice (play a preview of each), speed, pitch, accent, volume; **reply mode**: voice (speaks; cards when there's something to show), text (never speaks; replies on the card) or both (speaks a short line and always shows the card). Also by voice: "just text me", "talk to me again" | One British English voice, speed 1.0, reply mode voice |
 | 5 | **Orb appearance** | Style: **Nebula · Shapeshifter · Helix · Crystal · Minimal dot** (live previews); resting colour + per-state colours; size; position (corner / follow cursor monitor / free); opacity; animation level (Full / Reduced / Static); "shape-shift to match tasks" on/off | Nebula, cyan, small, bottom-right |
 | 6 | **Message box** | Style (glass / solid / minimal); font + size; corner radius; max width; where it opens relative to the orb; auto-hide after N seconds; compact vs detailed cards; light/dark/follow system | Glass, 14px, auto-hide 6s |
 | 7 | **Personality** | Tone presets (calm, dry wit, upbeat, strictly business) + free-text tweak; verbosity (minimal / brief / detailed); how it addresses you | Calm, brief |
-| 8 | **Brain** | Mode: *Router only (offline, no tokens)* or *Router + Claude*; paste API key (saved to the OS keychain, never to a file); default model Haiku; allow Sonnet escalation on/off; **monthly spending cap** + warning at 80% | Router + Claude Haiku, escalation on, cap set by user |
+| 8 | **Brain** | Mode: *Router only (offline, no tokens)* or *Router + Claude*; paste API key (saved to the OS keychain, never to a file); default model Haiku; allow Sonnet escalation on/off; **monthly spending cap** + warning at 80%; agent step cap for long tasks | Router + Claude Haiku, escalation on, cap set by user, 25 steps |
 | 9 | **Monitors** | Shows a big number on each screen; you name them and pick your "main" | OS primary = main |
 | 10 | **Safety** 🔒 | Money confirm threshold; bulk-action limit; allow admin commands (off / ask every time); confirm method (click / hotkey). *Review cards for sends, payments, deletes and forms can't be turned off.* | £50, 10 items, admin = ask |
 | 11 | **Personal details vault** 🔒 | Optional: name, emails, phone, addresses, student ID, etc. for form filling. Encrypted locally; Claude only ever sees field names | Empty |
-| 12 | **Apps & accounts** | Default browser; password-manager integration; email and calendar connection; music app | Detected automatically |
+| 12 | **Apps & accounts** | Default browser; the browser helper (install, connection status); password-manager integration; email and calendar connection; music app | Detected automatically |
 | 13 | **Research** | Proof screenshots on/off; source strictness (official only / official + references / allow community); number of sources | On, official + references, 2 |
 | 14 | **Performance & startup** | Launch on boot; performance mode (Eco / Balanced / Max, see Part F); keep speech model loaded vs load on demand | Balanced, launch on boot |
 | 15 | **Done** | Try three sample commands; tips for changing anything by voice | — |
@@ -322,7 +361,7 @@ OS keychain            ← Claude API key, vault encryption key
 {
   "version": 1,
   "assistant": { "name": "", "wake_phrases": [], "push_to_talk": "Ctrl+Space" },
-  "voice": { "tts_voice": "en_GB-voice-medium", "speed": 1.0, "pitch": 0, "speak_replies": true },
+  "voice": { "tts_voice": "en_GB-voice-medium", "speed": 1.0, "pitch": 0, "reply": "voice" },
   "orb": { "style": "nebula", "resting_colour": "#38E1FF",
            "state_colours": { "thinking": "#A47CFF", "confirm": "#FFB547", "error": "#FF5C5C", "done": "#45F29A" },
            "size_px": 64, "position": "bottom-right", "opacity": 0.95,
@@ -331,7 +370,7 @@ OS keychain            ← Claude API key, vault encryption key
                    "max_width": 380, "anchor": "beside-orb", "auto_hide_s": 6, "theme": "system" },
   "personality": { "preset": "calm", "verbosity": "brief", "address_as": "" },
   "brain": { "mode": "router+claude", "model": "claude-haiku-5-5", "escalation_model": "claude-sonnet-5-5",
-             "allow_escalation": true, "monthly_cap_gbp": null },
+             "allow_escalation": true, "monthly_cap_gbp": null, "agent_step_cap": 25 },
   "monitors": { "aliases": {}, "main": null },
   "research": { "proof_screenshots": true, "strictness": "official+reference", "min_sources": 2 },
   "performance": { "mode": "balanced", "launch_on_boot": true, "keep_stt_loaded": false },
@@ -349,7 +388,7 @@ Design targets to aim for and measure. These are not guarantees.
 - **Collapsed:** just the orb, ~48–72 px, no message box. Click-through everywhere except the orb itself.
 - **Active:** the orb grows slightly and the message box opens beside it, sized to its content, max ~380 px wide.
 - **Typing popup:** the typing shortcut (default `Alt+Shift+Space`), the tray icon or the orb's menu opens a launcher-style bar centred on the monitor you're using, with the orb above it and results underneath. It keeps focus for follow-ups and closes with Esc or once you've moved on. Default shortcuts must not clash with common apps (`Ctrl+Alt+Space` is taken by some AI desktop apps).
-- **Cards** (Review, research proof) are the only large surfaces, and they close when done.
+- **Cards** (Review, the answer card) are the only large surfaces, and they close when done. The highlight ring is a hidden window shown for ~0.6 s.
 - Never steals focus from the app you're using unless a Review card needs a click.
 
 **CPU / GPU / RAM**
@@ -365,6 +404,10 @@ Design targets to aim for and measure. These are not guarantees.
 - Use the smallest speech model that's accurate enough for you (try `base.en` / `small.en`, int8).
 - Pick a light UI shell. Tauri (Rust + the system's built-in webview) is usually much lighter than Electron, which bundles a whole browser. Measure both if unsure.
 - The router (Part B) means most commands cost no network, no tokens and almost no CPU.
+- Screen perception runs only on demand (never a continuous capture). Screenshots go to Claude only for `screen.look` / `screen.marks`.
+- The browser helper's host is one small process (~5–10 MB, no CPU while idle) while the browser is open. Page scripts run only when asked.
+- Long tasks send only the newest observation in full; earlier rounds go as one-line summaries, and the stable prompt is cached.
+- Card images live in memory only and are dropped with the card history.
 
 ---
 
