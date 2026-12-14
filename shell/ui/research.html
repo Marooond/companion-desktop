@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Research</title>
+<link rel="stylesheet" href="research.css">
+</head>
+<body>
+  <main class="card" id="card" aria-busy="true">
+    <header class="head">
+      <div class="badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+      </div>
+      <div class="titles">
+        <div class="kicker">Research</div>
+        <div class="question" id="question"></div>
+      </div>
+      <button class="icon-btn close" id="close" type="button" aria-label="Close (Esc)" title="Close (Esc)">✕</button>
+    </header>
+
+    <section class="body" id="body" aria-live="polite">
+      <h1 class="answer" id="answer">Loading…</h1>
+      <div class="confidence" id="confidence"></div>
+      <ul class="notes" id="notes" hidden></ul>
+
+      <h2 id="breakdown-h" hidden>Breakdown</h2>
+      <ul class="points" id="points"></ul>
+
+      <div class="conflicts" id="conflicts" hidden></div>
+
+      <h2 id="proof-h" hidden>Proof</h2>
+      <ol class="sources" id="sources"></ol>
+      <p class="empty" id="no-sources" hidden>No sources. Treat this answer as unproven.</p>
+    </section>
+
+    <footer class="foot">
+      <div class="status" id="status" role="status"></div>
+    </footer>
+  </main>
+  <script src="research-model.js"></script>
+  <script src="research.js"></script>
+</body>
+</html>

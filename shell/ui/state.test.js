@@ -170,3 +170,16 @@ test('a Review card waiting turns the orb amber with a shield until it closes', 
   s = S.reduce(s, { ev: 'review_closed' }, t + 200);
   assert.equal(S.view(s, t + 300).orb, 'idle');
 });
+
+test('a web search shows the search shape and a status line that the answer replaces', () => {
+  let s = S.create();
+  s = S.reduce(s, { ev: 'ready' }, 0);
+  s = S.reduce(s, { ev: 'routed', text: 'how old is yone', shape: 'orb', input_mode: 'text' }, 1);
+  s = S.reduce(s, { ev: 'researching', text: 'Searching the web…' }, 2);
+  s = S.reduce(s, { ev: 'researching', text: 'Searching the web…' }, 3);
+  assert.equal(s.shape, 'search');
+  assert.equal(s.lines.filter((l) => l.text === 'Searching the web…').length, 1);
+  s = S.reduce(s, { ev: 'outcome', status: 'done', message: 'Not officially stated.', verified: false, chat: true }, 4);
+  assert.ok(!s.lines.some((l) => l.text === 'Searching the web…'));
+  assert.equal(s.lines[s.lines.length - 1].text, 'Not officially stated.');
+});

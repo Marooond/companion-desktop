@@ -202,6 +202,52 @@ pub(crate) fn review_opened(app: &AppHandle) {
     });
 }
 
+// ---------------------------------------------------------------------------- research card window
+
+const RESEARCH_W: f64 = 620.0;
+const RESEARCH_H: f64 = 760.0;
+
+/// The research card (SPEC Part C §7): the answer, how sure it is, and screenshots proving it. It
+/// fetches the card from the core itself (and again when the core says a new one is up). Not always
+/// on top: it's for reading, not a decision.
+fn open_research(app: &AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("research") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let w = WebviewWindowBuilder::new(app, "research", WebviewUrl::App("research.html".into()))
+        .title("Research")
+        .inner_size(RESEARCH_W, RESEARCH_H)
+        .min_inner_size(460.0, 420.0)
+        .center()
+        .resizable(true)
+        .minimizable(true)
+        .background_color(Color(14, 17, 23, 255))
+        .focused(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let core = Arc::clone(&app.state::<Shell>().core);
+    w.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            let _ = core.send(&json!({"cmd": "research_closed", "from": "research"}));
+        }
+    });
+    let _ = w.set_focus();
+    Ok(())
+}
+
+/// The core put a research card up: open (or refresh) its window, on the main thread.
+pub(crate) fn research_opened(app: &AppHandle) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Err(e) = open_research(&h) {
+            eprintln!("couldn't open the research card: {e}");
+        }
+    });
+}
+
 /// The core says setup hasn't been done: open the wizard, once per run.
 pub(crate) fn first_run(app: &AppHandle) {
     if app.state::<Shell>().wizard_opened.swap(true, Ordering::SeqCst) {

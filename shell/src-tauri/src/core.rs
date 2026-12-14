@@ -106,6 +106,9 @@ impl Core {
                                 if v["ev"] == "review_open" {
                                     crate::review_opened(&app);
                                 }
+                                if v["ev"] == "research_open" {
+                                    crate::research_opened(&app);
+                                }
                                 // addressed to one window (Settings' replies, the vault): only that window hears it
                                 match v.get("to").and_then(|t| t.as_str()) {
                                     Some(label) => {

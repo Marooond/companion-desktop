@@ -59,6 +59,12 @@
         s.shape = ev.shape || 'orb';
         if (ev.input_mode !== 'voice') say(s, now, { kind: 'you', text: ev.text, tone: '' }, true);
         break;
+      case 'researching':                         // Claude is searching the web: a passing status line
+        s.shape = 'search';
+        if (!s.lines.some(function (l) { return l.partial && l.text === ev.text; })) {
+          say(s, now, { kind: 'notice', text: ev.text || 'Searching the web…', tone: '', partial: true }, false);
+        }
+        break;
       case 'reply_partial':                       // Claude's first words, while the rest is on its way
         say(s, now, { kind: 'reply', text: ev.text, tone: '', partial: true }, false);
         break;
