@@ -184,7 +184,7 @@ def test_required_fields_left_empty_block_confirm(ex, router, page, clock):
 def test_nothing_saved_says_where_to_add_details(ex, router, page):
     ex.actions.forms._vault = lambda: {"fields": {}, "custom": []}
     out = fill_form(ex, router)
-    assert out.status == FAILED and "Settings → Vault" in out.message
+    assert out.status == FAILED and "Settings → Personal details" in out.message
 
 
 def test_no_browser_or_no_form(ex, router, plat):
@@ -427,3 +427,17 @@ def test_details_already_in_the_page_are_kept_and_the_card_still_shows(ex, route
     out = fill_form(ex, router)
     assert out.status == NEEDS_CONFIRMATION and "already in" in out.message
     assert page.field("f1").value == "Sam R." and page.field("f2").value == "other@example.com"
+
+
+def test_another_tab_in_front_keeps_the_card_and_asks_you_to_switch_back(ex, router, page, clock):
+    from companion.forms.model import Form as F
+    card = ready(ex, router, page)
+    form = page.form
+    page.form = F("New tab", "https://news.example.com/", [Field("f1", "Search")], [])
+    clock.t += 2
+    ok, data, _ = ex.review("confirm", {"id": card["id"], "version": card["version"]})
+    assert not ok and "Switch back" in data["message"] and page.pressed == []
+    assert ex.actions.forms.pending is not None
+    page.form = form                                     # back on the form's tab
+    ok, data, out = ex.review("confirm", {"id": card["id"], "version": card["version"]})
+    assert ok and out.status == DONE and page.pressed == ["b2"]

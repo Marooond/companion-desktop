@@ -36,6 +36,7 @@ FIREFOX = {"firefox.exe"}
 
 CONFIRM_DELAY = 1.0          # seconds before Confirm works (SPEC Part D)
 SUBMIT_WAIT = 10.0           # how long to watch for the page to react to the submit button
+SWITCH_BACK = "Switch back to the form's tab in your browser, then confirm."
 INVALID_WAIT = 2.5           # a field still marked wrong this long after pressing: the site said no
 PLACEHOLDER = re.compile(r"\{\{\s*vault:\s*([^}]+?)\s*\}\}")
 MONEY = re.compile(r"(\d[\d,]*(?:\.\d{1,2})?)")
@@ -211,7 +212,7 @@ class FormService:
 
         text, key, missing = self._substitute(str(value if value is not None else ""))
         if missing:
-            return failed(f"You haven't saved your {missing} yet. Add it in Settings → Vault, or tell me.")
+            return failed(f"You haven't saved your {missing} yet. Add it in Settings → Personal details, or tell me.")
         if not text.strip():
             return failed(f"There's nothing to put in “{f.label}”.")
         if key:
@@ -287,7 +288,7 @@ class FormService:
             else:
                 failures.append(f.label)
         if not saved and not custom:
-            return failed("You haven't saved any details yet. Add them in Settings → Vault and I'll fill "
+            return failed("You haven't saved any details yet. Add them in Settings → Personal details and I'll fill "
                           "forms in for you.")
         if not filled and not failures and not already:
             return failed("None of your saved details fit this form.")
@@ -333,6 +334,8 @@ class FormService:
 
     def _build(self, s: Session, warning: str) -> Outcome:
         form = self._read_window(s.window, with_options=False)
+        if form is not None and form.url != s.form.url and s.card is not None:
+            return failed(SWITCH_BACK)       # another tab is in front: keep the card for when it's back
         if form is None or not form.fields:
             self._drop_card()
             return failed("The form isn't there any more.")
@@ -492,7 +495,9 @@ class FormService:
             self._drop_card()
             return "refused", "The browser window has closed."
         form = self._read_window(s.window, with_options=False)
-        if form is None or form.url != s.form.url or _digest(form) != c.snapshot:
+        if form is not None and form.url != s.form.url:
+            return "refused", SWITCH_BACK
+        if form is None or _digest(form) != c.snapshot:
             out = self._build(s, warning="The form changed since this card was shown. Check it again.")
             return ("changed", self.card()) if out.status == NEEDS_CONFIRMATION else ("refused", out.message)
         if c.data["missing"]:
