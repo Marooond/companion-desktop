@@ -3,14 +3,17 @@
 The shell starts `companion core` and talks to it with one JSON object per line:
   shell -> core  {"cmd": ...}   hello, sync, text, talk, stop_speaking, undo, set {changes}, quit,
                                 rpc {id, method, params}, settings_closed,
-                                review {id, method, params}, review_closed
+                                review {id, method, params}, review_closed,
+                                research {id, method, params}, research_closed
   core -> shell  {"ev": ...}    ready, apps, state, level, transcript, routed, reply_partial, outcome,
-                                notice, timer, settings, open_settings, type, error,
-                                reply {id, ok, result|error}, review_open, review_closed
+                                notice, timer, settings, open_settings, type, error, researching,
+                                reply {id, ok, result|error}, review_open, review_closed,
+                                research_open, research_proof
 The shell adds "from": <window label> to every message, and delivers an event that has "to" only to
 that window. `rpc` (Settings' requests, including locked settings) is accepted only from the
 Settings window, and `review` (the Review card's Confirm, Cancel, Edit and reveal) only from the
-Review card window: a click there is the only thing that can send a form.
+Review card window: a click there is the only thing that can send a form. `research` (reading the
+research card and opening one of its sources) is accepted only from the research card's window.
 When the shell goes away its end of stdin closes and the core exits.
 """
 
@@ -25,12 +28,15 @@ from typing import Any, Callable
 
 from .app import Companion, Worker
 from .keychain import effective_brain_mode
+from .executor.outcome import DONE
 from .router import RouteResult
 from .settings_service import SettingsService
 
 SETTINGS_WINDOW = "settings"
 REVIEW_WINDOW = "review"
 REVIEW_METHODS = ("get", "apply", "confirm", "cancel", "reveal")
+RESEARCH_WINDOW = "research"
+RESEARCH_METHODS = ("get", "open_source", "close")
 
 # intent -> orb shape while it runs (SPEC Part H3); "check" is shown by the shell once verified
 SHAPES = {"media": "play", "play_youtube": "play", "play_spotify": "play", "play_default": "play",
@@ -252,10 +258,45 @@ class Bridge:
         elif cmd == "review_closed":
             if msg.get("from") == REVIEW_WINDOW:      # the card's window was closed: same as Cancel
                 self.worker.submit("review", ("close", {}, None))
+        elif cmd == "research":
+            self._research(msg)
+        elif cmd == "research_closed":
+            if msg.get("from") == RESEARCH_WINDOW:
+                self.c.executor.actions.research.close()
         elif cmd == "quit":
             self.shutdown()
         else:
             self.send({"ev": "error", "text": f"Unknown command: {cmd!r}"})
+
+    def _research(self, msg: dict) -> None:
+        sender, rid = msg.get("from"), msg.get("id")
+        method = str(msg.get("method") or "")
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+
+        def reply(ok: bool, data) -> None:
+            self.send({"ev": "reply", "to": sender, "id": rid, "ok": ok, ("result" if ok else "error"): data})
+        if sender != RESEARCH_WINDOW or method not in RESEARCH_METHODS:
+            reply(False, {"message": "Only the research card can do that."})
+            return
+        cards = self.c.executor.actions.research
+        if method == "get":
+            reply(True, cards.get())
+        elif method == "close":
+            cards.close(params.get("card") if isinstance(params.get("card"), int) else None)
+            reply(True, {})
+        else:
+            card, index = params.get("card"), params.get("index")
+            if not isinstance(card, int) or not isinstance(index, int):
+                reply(False, {"message": "Which source?"})
+                return
+
+            def run() -> None:              # opening a browser takes a moment: not on the stdin thread
+                out = cards.open_source(card, index)
+                if out.status == DONE:
+                    reply(True, {"message": out.message})
+                else:
+                    reply(False, {"message": out.message})
+            threading.Thread(target=run, name="research-open", daemon=True).start()
 
     def _submit(self, text: str, meta: dict) -> None:
         route = self.c.route(text)
@@ -310,6 +351,15 @@ class Bridge:
             return
         if kind in ("review_open", "review_closed"):    # no card data here: the card window asks for it
             self.send({"ev": kind})
+            return
+        if kind == "research_open":
+            self.send({"ev": "research_open", "card": data})
+            return
+        if kind == "research_proof":                    # a screenshot is ready: only the card hears it
+            self.send({"ev": "research_proof", "to": RESEARCH_WINDOW, **dict(data or {})})
+            return
+        if kind == "researching":
+            self.send({"ev": "researching", "text": str(data or "")})
             return
         if kind == "settings":
             self.send({"ev": "settings", "settings": ui_settings(self.c.settings)})
