@@ -288,6 +288,28 @@ def test_api_key_goes_to_the_keychain_only(bridge, memory_keyring, isolated_app_
     assert rpc(bridge, "api_key_delete")["result"] == {"has_api_key": False, "brain_effective": "router-only"}
 
 
+def test_a_key_anthropic_refuses_is_not_saved(bridge, monkeypatch):
+    import companion.brain.claude as claude
+    monkeypatch.setattr(claude, "check_key", lambda key, **kw: "bad")
+    out = rpc(bridge, "api_key_set", key="sk-ant-api03-" + "y" * 40)
+    assert out["ok"] is False and "didn't accept" in out["error"]["message"]
+    assert keychain.get_api_key() is None
+
+
+def test_a_key_that_cant_be_checked_offline_is_still_saved(bridge, monkeypatch):
+    import companion.brain.claude as claude
+    monkeypatch.setattr(claude, "check_key", lambda key, **kw: "unknown")
+    out = rpc(bridge, "api_key_set", key="sk-ant-api03-" + "z" * 40)
+    assert out["ok"] and out["result"]["checked"] is False and keychain.has_api_key()
+
+
+def test_snapshot_shows_this_months_claude_spend(bridge):
+    from companion.brain.usage import Usage
+    Usage().add("claude-haiku-5-5", {"input_tokens": 1_000_000, "output_tokens": 0})
+    u = rpc(bridge, "snapshot")["result"]["meta"]["usage"]
+    assert u["requests"] == 1 and u["usd"] > 0
+
+
 # ---------------------------------------------------------------------------- vault
 
 def test_vault_round_trip_is_encrypted(tmp_path):

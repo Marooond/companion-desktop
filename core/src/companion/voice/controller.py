@@ -234,15 +234,21 @@ class VoiceController:
         """Called once a command finished. Speaks for voice input (or always, if the user asked)."""
         self._last_route = route
         voice = meta.get("input_mode") == "voice"
-        speak = self.settings.get("voice.speak_replies", True) and (voice or self.settings.get("voice.always_speak"))
-        if not speak:
+        if not self.should_speak(meta):
             if voice:
                 self._set("idle")
             return
-        self.say(outcome.message, follow_up=voice and follow_up_allowed(route))
+        # Claude's reply may already have been said while it streamed in
+        self.say(outcome.message, follow_up=voice and follow_up_allowed(route),
+                 queued=bool(getattr(outcome, "spoken", False)))
 
-    def say(self, text: str, follow_up: bool = False) -> None:
-        self.tts.speak(text)
+    def should_speak(self, meta: dict) -> bool:
+        voice = meta.get("input_mode") == "voice"
+        return bool(self.settings.get("voice.speak_replies", True) and (voice or self.settings.get("voice.always_speak")))
+
+    def say(self, text: str, follow_up: bool = False, queued: bool = False) -> None:
+        if not queued:
+            self.tts.speak(text)
         self._set("speaking")
 
         def after():

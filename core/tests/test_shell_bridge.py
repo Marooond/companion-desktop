@@ -152,3 +152,20 @@ def test_core_process_speaks_only_protocol_on_stdout(tmp_path):
     finally:
         if p.poll() is None:
             p.kill()
+
+
+def test_claude_events_reach_the_overlay(bridge):
+    wait_for(bridge, "ready")
+    bridge.c.speak_hook("Opening it.", {"input_mode": "text"})
+    assert wait_for(bridge, "reply_partial")["text"] == "Opening it."
+    bridge.c.notify("open_settings", "voice")
+    assert wait_for(bridge, "open_settings")["section"] == "voice"
+    bridge.c.notify("notice", "You've used £8.00 of this month's £10 Claude limit.")
+    assert "£10" in wait_for(bridge, "notice")["text"]
+
+
+def test_claude_settings_changes_apply_like_settings_does(bridge):
+    wait_for(bridge, "ready")
+    bridge.c.settings.update({"orb.size_px": 80}, source="claude")     # what the plan step does
+    bridge.c.notify("settings_changes", {"orb.size_px": 80})
+    assert wait_for(bridge, "settings")["settings"]["orb"]["size_px"] == 80

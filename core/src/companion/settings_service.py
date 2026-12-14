@@ -99,6 +99,7 @@ class SettingsService:
                 "data_dir": str(s.path.parent),
                 "has_api_key": keychain.has_api_key(),
                 "brain_effective": keychain.effective_brain_mode(s.get("brain.mode")),
+                "usage": _usage_month(),
                 "voice_available": voice is not None,
                 "talk_hotkey_active": bool(voice and voice.hotkey),
                 "type_hotkey_active": bool(self.b.type_hotkey),
@@ -225,8 +226,13 @@ class SettingsService:
         key = (key or "").strip()
         if not key.startswith("sk-ant-") or len(key) < 30 or any(c.isspace() for c in key):
             raise ServiceError("That doesn't look like an Anthropic API key (they start with sk-ant-).")
+        from .brain.claude import check_key
+        check = check_key(key)
+        if check == "bad":
+            raise ServiceError("Anthropic didn't accept that key. Check you copied all of it, and that it "
+                               "hasn't been deleted in the Console.")
         keychain.set_api_key(key)
-        return self._brain_status()
+        return {**self._brain_status(), "checked": check == "ok"}
 
     def rpc_api_key_delete(self) -> dict:
         keychain.delete_api_key()
@@ -396,3 +402,8 @@ class SettingsService:
             self._wake_stop.set()
         if self.b.voice:
             self.b.voice.tts.stop()
+
+
+def _usage_month() -> dict:
+    from .brain.usage import Usage
+    return Usage().month()

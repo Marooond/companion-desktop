@@ -25,8 +25,11 @@ class Companion:
         self.apps: list[AppEntry] = []
         self.router = Router(Catalog(), threshold=float(self.settings.get("router.threshold", 0.85)))
         self.executor = Executor(platform, self.settings, on_event=self._on_event)
+        self.executor.catalog = lambda: self.router.catalog
         self._listeners: list[Listener] = []
         self.conversation = Conversation()
+        # said the moment Claude's reply has it (the shell bridge sets this when voice is on)
+        self.speak_hook: Callable[[str, dict], None] = lambda text, meta: None
         self.refresh_catalog()
 
     # ---------------------------------------------------------------- setup
@@ -66,10 +69,31 @@ class Companion:
         r = self.route(text)
         if dry_run:
             return r, None
+        if not r.is_action:
+            meta["conversation"] = self.conversation.as_context()   # the turns before this one
         self.conversation.add_user(text, r.intent if r.is_action else None, meta.get("input_mode", "text"))
-        out = self.executor.handle(r)
+        if r.is_action:
+            out = self.executor.handle(r, meta)
+        else:
+            out = self.executor.handle(r, meta, on_speak=lambda said: self.speak_hook(said, meta),
+                                       extra=self._brain_extra())
         self.conversation.add_assistant(out.message, out.status)
         return r, out
+
+    def _brain_extra(self) -> dict:
+        """Context only the app knows: the names (never values) of saved details, the browser."""
+        extra: dict = {}
+        try:
+            from .vault import Vault
+            extra["vault_keys"] = Vault.default().field_names()
+        except Exception:
+            extra["vault_keys"] = []
+        try:
+            from .settings_service import default_browser
+            extra["default_browser"] = default_browser()
+        except Exception:
+            pass
+        return extra
 
 
 class Worker:

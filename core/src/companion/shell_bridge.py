@@ -3,8 +3,9 @@
 The shell starts `companion core` and talks to it with one JSON object per line:
   shell -> core  {"cmd": ...}   hello, sync, text, talk, stop_speaking, undo, set {changes}, quit,
                                 rpc {id, method, params}, settings_closed
-  core -> shell  {"ev": ...}    ready, apps, state, level, transcript, routed, outcome, notice, timer,
-                                settings, type, error, reply {id, ok, result|error}
+  core -> shell  {"ev": ...}    ready, apps, state, level, transcript, routed, reply_partial, outcome,
+                                notice, timer, settings, open_settings, type, error,
+                                reply {id, ok, result|error}
 The shell adds "from": <window label> to every message, and delivers an event that has "to" only to
 that window. `rpc` (Settings' requests, including locked settings) is accepted only from the
 Settings window.
@@ -64,6 +65,7 @@ class Bridge:
         self.shell_pid: int | None = None
         self.worker = Worker(companion, self._on_result)
         companion.subscribe(self._on_event)
+        companion.speak_hook = self._speak_early
         self.voice = None
         self._want_voice = voice
         self.type_hotkey = None
@@ -254,7 +256,8 @@ class Bridge:
             if out is None:
                 return
             self.send({"ev": "outcome", "status": out.status, "message": out.message, "verified": out.verified,
-                       "intent": route.intent if route.is_action else None,
+                       "intent": route.intent if route.is_action else None, "chat": out.chat,
+                       "display": out.detail if not route.is_action else "",
                        "input_mode": meta.get("input_mode", "text")})
             if self.voice:
                 self.voice.on_outcome(route, out, meta)
@@ -262,7 +265,22 @@ class Bridge:
             self.send({"ev": "error", "text": "Something went wrong running that. It's been logged."})
             print(f"worker error: {data}", file=sys.stderr, flush=True)
 
+    def _speak_early(self, text: str, meta: dict) -> None:
+        """Claude's `speak` arrived before the rest of its reply: show it, and say it if we'd speak."""
+        self.send({"ev": "reply_partial", "text": text})
+        if self.voice and self.voice.should_speak(meta):
+            self.voice.tts.speak(text)
+
     def _on_event(self, kind: str, data) -> None:
+        if kind == "settings_changes":           # Claude changed settings: apply them like Settings does
+            self.settings_service._apply(dict(data or {}))
+            return
+        if kind == "open_settings":
+            self.send({"ev": "open_settings", "section": data or ""})
+            return
+        if kind == "notice":
+            self.send({"ev": "notice", "text": str(data)})
+            return
         if kind == "settings":
             self.send({"ev": "settings", "settings": ui_settings(self.c.settings)})
         elif kind == "timer":
