@@ -168,15 +168,21 @@ class Router:
             corrected = self._self_correction(clean)
             if corrected is not None:
                 result = corrected
-        if result.kind == HANDOFF and result.reason not in ("question", "sensitive request", "empty"):
+        # "play X on spotify and set the volume to 60": a free-text slot that swallowed more commands
+        swallowed = (result.kind == ACTION and result.intent in FREE_TEXT_INTENTS
+                     and re.search(r"\band (then )?" + VERB_SPLIT.pattern, " " + clean))
+        if (result.kind == HANDOFF and result.reason not in ("question", "sensitive request", "empty")) or swallowed:
+            before = result
             # commas and full stops separate steps too ("open spotify, move it left. maximise it")
             typed_at = re.search(r"\btype\b", text, re.I)   # text to type keeps its commas
             cut = typed_at.start() if typed_at else len(text)
             split_text = normalise(re.sub(r"[,;]|\.(?=\s|$)", " and then ", text[:cut]) + text[cut:])[0]
             split_text = re.sub(r"\s+so (that )?(i|we) (can|could)\b.*$", "", split_text).strip()
             seq = self._sequence(split_text)
-            if seq is not None:
+            if seq is not None and (not swallowed or (seq.kind == ACTION and seq.intent == "sequence")):
                 result = seq
+            elif swallowed:
+                result = before
         _keep_typed_case(result, text)
         result.text, result.normalised = text, clean
         if result.kind == ACTION and result.confidence < self.threshold:
@@ -553,6 +559,9 @@ class Router:
         return None
 
     def _monitor_ref(self, phrase: str) -> str | None:
+        # "the right one", "the other one" (but "monitor one" is monitor 1)
+        phrase = re.sub(r"\b(left|right|other|main|primary|middle|next|big|small|second|first|third)\s+one$",
+                        r"\1", phrase.strip())
         p = clean_name(re.sub(rf"\s*{MONITOR_WORDS}$", "", phrase.strip()))
         p = re.sub(r"^(my|the)\s+", "", p)
         p = re.sub(rf"^{MONITOR_WORDS}\s+", "", p)  # "monitor 2"
@@ -747,6 +756,7 @@ class Router:
 
 # ---------------------------------------------------------------------- sequences
 MAX_STEPS = 8
+FREE_TEXT_INTENTS = ("play_default", "play_spotify", "play_youtube", "quick_search")
 
 # words that join steps ("…, then…", "…and after that…"); "and" alone is the weakest
 STEP_JOINERS = re.compile(r"(?:\s+(?:and then|and after that|after that|and afterwards|afterwards|and also|also|"

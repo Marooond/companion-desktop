@@ -554,3 +554,28 @@ def test_too_many_steps_go_to_claude(router):
 
 def test_minimise_everything_still_shows_the_desktop(router):
     check(router, "minimise everything", "window_state", state="show_desktop")
+
+
+@pytest.mark.parametrize("said, expected", [
+    ("Play Bohemian Rhapsody on Spotify and set the volume to 60.", ["play_spotify", "media"]),
+    ("play lofi and then snap it left", ["play_default", "window_snap"]),
+    ("search for cheap flights and open spotify", ["quick_search", "open_app"]),
+])
+def test_a_song_or_search_doesnt_swallow_the_next_command(router, said, expected):
+    assert intents(router, said) == expected
+
+
+@pytest.mark.parametrize("said, query", [
+    ("play salt and pepper", "salt and pepper"), ("play rock and roll", "rock and roll"),
+    ("search for fish and chips near me", "fish and chips near me"),
+])
+def test_and_inside_a_song_or_search_stays(router, said, query):
+    r = router.route(said)
+    assert r.is_action and r.intent != "sequence" and r.slots["query"] == query
+
+
+def test_the_right_one_means_the_right_screen(router):
+    s = steps_of(router, "put vs code on the left screen and chrome on the right one")
+    assert [x[1]["monitor"] for x in s] == ["left", "right"]
+    check(router, "move this to monitor one", "window_move", monitor="1")
+    check(router, "move it to the other one", "window_move", monitor="other")
