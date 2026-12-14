@@ -1,0 +1,247 @@
+"""The core as a background process for the overlay shell (Tauri).
+
+The shell starts `companion core` and talks to it with one JSON object per line:
+  shell -> core  {"cmd": ...}   hello, sync, text, talk, stop_speaking, undo, set {changes}, quit
+  core -> shell  {"ev": ...}    ready, apps, state, level, transcript, routed, outcome, notice, timer,
+                                settings, type, error
+When the shell goes away its end of stdin closes and the core exits.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+from typing import Any, Callable
+
+from .app import Companion, Worker
+from .keychain import effective_brain_mode
+from .router import RouteResult
+
+# intent -> orb shape while it runs (SPEC Part H3); "check" is shown by the shell once verified
+SHAPES = {"media": "play", "play_youtube": "play", "play_spotify": "play", "play_default": "play",
+          "quick_search": "search"}
+
+# settings the overlay needs to draw itself
+UI_KEYS = ("orb", "message_box", "performance.mode", "voice.speak_replies", "assistant.push_to_talk",
+           "assistant.type_hotkey")
+
+# what the overlay may change by itself (a drag, a menu toggle). Everything else goes through Settings.
+OVERLAY_WRITABLE = ("orb.position", "orb.free_position", "voice.speak_replies")
+
+
+def shape_for(route: RouteResult) -> str:
+    if route.intent == "sequence":
+        steps = route.slots.get("steps") or []
+        return next((SHAPES[s["intent"]] for s in steps if s.get("intent") in SHAPES), "orb")
+    return SHAPES.get(route.intent or "", "orb")
+
+
+def ui_settings(settings) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key in UI_KEYS:
+        node = out
+        parts = key.split(".")
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = settings.get(key)
+    return out
+
+
+class Bridge:
+    def __init__(self, companion: Companion, send: Callable[[dict], None], voice: bool = True):
+        self.c = companion
+        self.send = send
+        self.shell_pid: int | None = None
+        self.worker = Worker(companion, self._on_result)
+        companion.subscribe(self._on_event)
+        self.voice = None
+        self._want_voice = voice
+        self.type_hotkey = None
+        self._stopped = threading.Event()
+        self._ready = False
+
+    # ---------------------------------------------------------------- lifecycle
+    def start(self) -> None:
+        self.worker.start()
+        self.worker.submit("load_apps")
+        if self._want_voice:
+            self._start_voice()
+        if self._want_voice:          # --no-voice also means no global hotkeys at all
+            self._start_type_hotkey()
+        self._ready = True
+        self._send_ready()
+
+    def _send_ready(self) -> None:
+        self.send({"ev": "ready", "settings": ui_settings(self.c.settings),
+                   "brain": effective_brain_mode(self.c.settings.get("brain.mode")),
+                   "talk_hotkey": self.voice.hotkey_label if self.voice else None,
+                   "type_hotkey": self.type_hotkey.combo if self.type_hotkey else None,
+                   "voice": self.voice is not None})
+        if self.voice and self.voice.state != "idle":
+            self.send({"ev": "state", "state": self.voice.state})
+
+    def shutdown(self) -> None:
+        if self._stopped.is_set():
+            return
+        self._stopped.set()
+        if self.voice:
+            self.voice.stop()
+        if self.type_hotkey:
+            self.type_hotkey.stop()
+        self.worker.submit("stop")
+
+    def _start_voice(self) -> None:
+        try:
+            from .voice.controller import VoiceController
+        except Exception as exc:   # missing audio stack: typing still works
+            self.send({"ev": "notice", "text": f"Voice is unavailable: {exc}"})
+            return
+        self.voice = VoiceController(
+            self.c, self._submit,
+            on_state=lambda s: self.send({"ev": "state", "state": s}),
+            on_transcript=lambda t, conf: self.send({"ev": "transcript", "text": t, "confidence": round(conf, 2)}),
+            on_level=lambda v: self.send({"ev": "level", "v": round(float(v), 2)}),
+            on_notice=lambda m: self.send({"ev": "notice", "text": m}))
+        self.voice.start()
+
+    def _start_type_hotkey(self) -> None:
+        combo = self.c.settings.get("assistant.type_hotkey")
+        if not combo:
+            return
+        try:
+            from .voice.hotkey import GlobalHotkey, HotkeyError
+            hk = GlobalHotkey(combo, self._type_mode)
+            hk.start()
+            self.type_hotkey = hk
+        except HotkeyError as exc:
+            self.send({"ev": "notice", "text": str(exc)})
+        except Exception as exc:
+            self.send({"ev": "notice", "text": f"Couldn't set up the typing shortcut: {exc}"})
+
+    def _type_mode(self) -> None:
+        # the hotkey press is our input event, so we may hand the foreground to the shell
+        try:
+            import ctypes
+            ctypes.windll.user32.AllowSetForegroundWindow(self.shell_pid or -1)
+        except Exception:
+            pass
+        self.send({"ev": "type"})
+
+    # ---------------------------------------------------------------- shell -> core
+    def handle(self, msg: dict) -> None:
+        cmd = msg.get("cmd")
+        if cmd == "hello":
+            pid = msg.get("pid")
+            if isinstance(pid, int):
+                self.shell_pid = pid
+                try:
+                    from .platform.windows import win32
+                    win32.OWN_PIDS.add(pid)      # "this" never means the overlay itself
+                except ImportError:
+                    pass
+        elif cmd == "sync":
+            if self._ready:               # a page loaded after we started: send it what it missed
+                self._send_ready()
+        elif cmd == "text":
+            text = str(msg.get("text") or "").strip()
+            if text:
+                if self.voice:
+                    self.voice.tts.stop()        # typing over a reply cuts it off
+                self._submit(text, {"input_mode": "text"})
+        elif cmd == "talk":
+            if self.voice:
+                self.voice.trigger("orb")
+            else:
+                self.send({"ev": "notice", "text": "Voice is unavailable, but you can type."})
+        elif cmd == "stop_speaking":
+            if self.voice:
+                self.voice.tts.stop()
+        elif cmd == "undo":
+            self._submit("undo", {"input_mode": "text"})
+        elif cmd == "set":
+            changes = msg.get("changes")
+            if not isinstance(changes, dict) or not changes:
+                self.send({"ev": "error", "text": "Nothing to change."})
+                return
+            refused = [k for k in changes if k not in OVERLAY_WRITABLE]
+            if refused:
+                self.send({"ev": "error", "text": f"The overlay can't change {', '.join(refused)}."})
+                return
+            self.c.settings.update(changes, source="overlay")    # all at once: one save, one redraw
+            self._on_event("settings", next(iter(changes)))
+        elif cmd == "quit":
+            self.shutdown()
+        else:
+            self.send({"ev": "error", "text": f"Unknown command: {cmd!r}"})
+
+    def _submit(self, text: str, meta: dict) -> None:
+        route = self.c.route(text)
+        self.send({"ev": "routed", "text": text, "intent": route.intent if route.is_action else None,
+                   "shape": shape_for(route) if route.is_action else "orb",
+                   "input_mode": meta.get("input_mode", "text")})
+        self.worker.submit("command", (text, False, meta))
+
+    # ---------------------------------------------------------------- core -> shell
+    def _on_result(self, kind: str, data) -> None:
+        if kind == "apps_loaded":
+            self.send({"ev": "apps", "count": data})
+        elif kind == "result":
+            route, out, meta = data
+            if out is None:
+                return
+            self.send({"ev": "outcome", "status": out.status, "message": out.message, "verified": out.verified,
+                       "intent": route.intent if route.is_action else None,
+                       "input_mode": meta.get("input_mode", "text")})
+            if self.voice:
+                self.voice.on_outcome(route, out, meta)
+        elif kind == "error":
+            self.send({"ev": "error", "text": "Something went wrong running that. It's been logged."})
+            print(f"worker error: {data}", file=sys.stderr, flush=True)
+
+    def _on_event(self, kind: str, data) -> None:
+        if kind == "settings":
+            self.send({"ev": "settings", "settings": ui_settings(self.c.settings)})
+        elif kind == "timer":
+            text = data if data and data != "Timer" else "Time's up."
+            self.send({"ev": "timer", "text": text})
+            if self.voice:
+                self.voice.say(text)
+
+
+def serve(voice: bool = True) -> int:
+    """Run as the shell's background process. stdout carries protocol messages only."""
+    proto = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1, newline="\n")
+    os.dup2(2, 1)                 # stray prints and C libraries write to fd 1: send them to the log
+    sys.stdout = sys.stderr
+    sys.stdin.reconfigure(encoding="utf-8")
+    lock = threading.Lock()
+
+    def send(msg: dict) -> None:
+        line = json.dumps(msg, ensure_ascii=False)
+        with lock:
+            try:
+                proto.write(line + "\n")
+                proto.flush()
+            except (OSError, ValueError):
+                os._exit(0)       # the shell has gone
+
+    from .platform.windows.win32 import enable_dpi_awareness
+    enable_dpi_awareness()
+    bridge = Bridge(Companion(), send, voice=voice)
+    bridge.start()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            bridge.handle(json.loads(line))
+        except Exception as exc:
+            print(f"bad message {line[:200]!r}: {exc!r}", file=sys.stderr, flush=True)
+            send({"ev": "error", "text": "The overlay sent something I didn't understand."})
+        if bridge._stopped.is_set():
+            break
+    bridge.shutdown()
+    sys.stderr.flush()
+    os._exit(0)                   # don't wait on audio/COM threads

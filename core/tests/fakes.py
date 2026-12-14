@@ -28,6 +28,11 @@ class FakePlatform:
         self._next = 100
         self.add_window("Untitled - Notepad", "C:\\Windows\\notepad.exe", "Notepad", MAIN)
 
+    def refresh_apps(self):
+        from companion.router import AppEntry
+        return [AppEntry("Notepad", app_id="notepad", exe="notepad.exe"),
+                AppEntry("Spotify", app_id="spotify", exe="spotify.exe")]
+
     # -- helpers for tests
     def add_window(self, title, exe, app, monitor) -> WindowInfo:
         self._next += 1

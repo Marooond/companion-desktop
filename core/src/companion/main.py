@@ -42,16 +42,35 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
-    p = argparse.ArgumentParser(prog="companion", description="Desktop assistant (Phase 1: router + executor)")
+    p = argparse.ArgumentParser(prog="companion", description="Desktop assistant")
     sub = p.add_subparsers(dest="cmd")
-    sub.add_parser("devbox")
+    sub.add_parser("devbox", help="the test box (type or talk)")
+    core = sub.add_parser("core", help="background process for the overlay (JSON lines on stdin/stdout)")
+    core.add_argument("--no-voice", action="store_true", help="no microphone, speech or global hotkeys")
     for name in ("route", "run"):
         sp = sub.add_parser(name)
         sp.add_argument("text", nargs="+")
     sub.add_parser("repl")
     sub.add_parser("apps")
     sub.add_parser("monitors")
+    inst = sub.add_parser("install", help="add the app to your Start menu and desktop (build it first)")
+    inst.add_argument("--no-desktop", action="store_true", help="Start menu only")
+    sub.add_parser("uninstall", help="remove the app and its shortcuts")
     args = p.parse_args(argv)
+
+    if args.cmd in ("install", "uninstall"):
+        from .install import InstallError, install, uninstall
+        try:
+            for line in (install(desktop=not args.no_desktop) if args.cmd == "install" else uninstall()):
+                print(line)
+        except InstallError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        return 0
+
+    if args.cmd == "core":
+        from .shell_bridge import serve
+        return serve(voice=not args.no_voice)
 
     if args.cmd in (None, "devbox"):
         from .dev.devbox import main as devbox_main

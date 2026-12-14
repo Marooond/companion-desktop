@@ -4,6 +4,7 @@
     "name": "",
     "wake_phrases": [],
     "push_to_talk": "Ctrl+Space",
+    "type_hotkey": "Alt+Shift+Space",
     "wake_word": {
       "enabled": false,
       "model": null,
@@ -35,6 +36,7 @@
     },
     "size_px": 64,
     "position": "bottom-right",
+    "free_position": null,
     "opacity": 0.95,
     "animation": "full",
     "shape_shift": true
