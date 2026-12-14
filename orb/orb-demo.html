@@ -16,13 +16,13 @@
   .stage { display: flex; gap: 32px; align-items: flex-end; margin-top: 24px; }
   canvas { display: block; }
   #big { width: 320px; height: 320px; background: #0B0F17; border-radius: 20px; }
-  #small { width: 64px; height: 64px; }
+  #small { width: 84px; height: 84px; }
   .note { color: #8792A8; font-size: 12px; }
 </style>
 </head>
 <body>
 <h1>Orb demo</h1>
-<p>Open this file in a browser. The large orb is a preview; the small one is the real overlay size (transparent background).</p>
+<p>Open this file in a browser. The large orb is a preview; the small one is the real overlay size (transparent background, dark bead behind it).</p>
 
 <div class="row"><span class="label">Style</span><span id="styles"></span></div>
 <div class="row"><span class="label">State</span><span id="states"></span></div>
@@ -38,7 +38,8 @@
 <script src="orb-engine.js"></script>
 <script>
   var big = new OrbRenderer(document.getElementById('big'), { background: '#0B0F17' });
-  var small = new OrbRenderer(document.getElementById('small'), { performance: 'eco' });
+  // as the overlay draws it: a 64 px orb in a slot with room for its glow, on a dark bead
+  var small = new OrbRenderer(document.getElementById('small'), { performance: 'eco', backdrop: true, scale: 64 / 84 });
   var orbs = [big, small];
   orbs.forEach(function (o) { o.start(); });
 

@@ -86,9 +86,13 @@ uv run companion route "open you too"   # show how a command is read; does nothi
 uv run companion run "volume 30"        # run one command
 uv run companion apps                   # the apps the router knows about
 uv run pytest                           # core tests (no real windows are touched)
-cd shell; npm test                      # the orb page's logic
+cd shell; npm test                      # the orb page's logic and the orb engine's shapes
 cd shell/src-tauri; cargo test          # window placement
+uv run python tools/make_icon.py        # redraw the app icon (every size drawn on its own)
 ```
+
+To see the orb itself, open `orb/orb-demo.html` in a browser: every style, state and shape, at
+preview size and at the real overlay size.
 
 ## Privacy and your data
 

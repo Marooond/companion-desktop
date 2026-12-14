@@ -499,6 +499,8 @@ Hook it to the app's event bus: wake word → `listening`; transcript sent → `
 - Stops rendering when the window is hidden (`visibilitychange`).
 - Follows the OS "reduce motion" setting: slower, smaller movement, capped at 10 fps.
 - Draws on a transparent canvas, so the overlay window can be a small, click-through square around the orb.
+- Stays sharp at small sizes: particles are round sprites (a white-hot core and a soft halo), and the particle count follows the orb's size on screen, so dots never merge into a blob. A cheap bloom pass (one small blurred copy) and motion trails give the glow; a dark glass bead behind the orb keeps it readable on any wallpaper.
+- Moves like a swarm: each particle has its own spring, so shapes flow rather than snap; changing shape or state sends a pulse through it, and the typing popup ripples as you type.
 
 ## H6. Originality
 
