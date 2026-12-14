@@ -4,8 +4,8 @@ A desktop assistant for Windows that can do anything you can do with a keyboard 
 local router handles everyday commands instantly, with no network and no AI tokens. Claude handles
 only the requests that need real understanding.
 
-> **Status: Phase 3.** The local router, executor, voice and the floating orb work, and it installs
-> as a desktop app. The setup wizard and the Claude integration are still to come
+> **Status: Phase 4.** The local router, executor, voice, the floating orb, the setup wizard and
+> Settings work, and it installs as a desktop app. The Claude integration is next
 > (see [SPEC.md](SPEC.md)).
 
 ## What works now
@@ -41,16 +41,19 @@ stays clickable: only the orb itself takes clicks.
   the screen with the orb above it; replies appear underneath. Press Enter to send, ↑ for earlier
   commands, Esc to close. "This" still means the app you were in.
 - **Move it:** drag the orb anywhere; it remembers. Right-click it for options (speak replies on or
-  off, undo, move back to the corner, hide, quit).
+  off, undo, move back to the corner, Settings, hide, quit).
 - If it isn't sure it heard you right and the action matters, it reads it back first ("Did you
   say…?"): answer yes or no.
 - The orb hides itself while a full-screen game, video or presentation is showing.
 - Speech recognition (faster-whisper), the voice (Piper) and speech detection (Silero) all run on
   your PC. Nothing you say leaves it. The models (about 670 MB in Balanced mode) download the
   first time you talk.
-- Change the shortcuts with `assistant.push_to_talk` and `assistant.type_hotkey` in
-  `%APPDATA%\Companion\settings.json` if they clash with another app. (Ctrl+Space is VS Code's
-  suggest shortcut, for example. If a shortcut is taken, the orb tells you.)
+- **Settings** (orb menu or tray, and by itself the first time you start it as a short setup
+  wizard): name and shortcuts, wake word, mic and speaker test, voice, the orb's look, the message
+  box, personality, your API key, monitor names, safety, personal details for forms, apps,
+  research and performance. Changes apply at once. Safety and personal details are locked: only a
+  click in Settings changes them, never a voice command. If a shortcut clashes with another app
+  (Ctrl+Space is VS Code's suggest shortcut, for example), record a new one there.
 
 Anything else, such as questions, emails, forms, purchases, deletions or unclear requests, is
 marked for Claude. Claude isn't connected yet, so for now those requests just report that.
@@ -75,7 +78,7 @@ clock) has **Start with Windows** if you want it running from login, and **Quit*
 Nothing needs admin rights, and everything goes in your own user folders.
 
 The app runs its core from this project folder, so keep the folder where it is (or install again
-after moving it). A standalone installer comes with the setup wizard.
+after moving it). A standalone installer comes in a later phase.
 
 For development:
 
@@ -86,7 +89,7 @@ uv run companion route "open you too"   # show how a command is read; does nothi
 uv run companion run "volume 30"        # run one command
 uv run companion apps                   # the apps the router knows about
 uv run pytest                           # core tests (no real windows are touched)
-cd shell; npm test                      # the orb page's logic and the orb engine's shapes
+cd shell; npm test                      # the orb page's and Settings' logic, the orb engine's shapes
 cd shell/src-tauri; cargo test          # window placement
 uv run python tools/make_icon.py        # redraw the app icon (every size drawn on its own)
 ```
@@ -101,9 +104,12 @@ preview size and at the real overlay size.
   Audio is never saved.
 - Your settings, layouts and the action log are stored in `%APPDATA%\Companion\`, never in this
   folder. The log redacts anything that looks like a key, an email address or a card number.
-- When Claude is added, you'll paste **your own** Anthropic API key into the setup wizard. It's kept
-  in Windows Credential Manager, never in a file, and any usage costs go to your own Anthropic
-  account. Without a key, the app keeps working in router-only mode.
+- Personal details you add for filling in forms are encrypted (`vault.enc` in the same folder), with
+  the key in Windows Credential Manager. Claude will only ever see which details exist, never
+  their values.
+- You can paste **your own** Anthropic API key in Settings → Brain. It's kept in Windows Credential
+  Manager, never in a file, and any usage costs go to your own Anthropic account. Claude isn't
+  connected yet; without a key the app keeps working in router-only mode.
 - Sensitive actions (sending, submitting forms, paying, deleting, admin commands) will always show
   a Review card. The code refuses to run them without your click; the prompt alone isn't trusted
   to stop them.
