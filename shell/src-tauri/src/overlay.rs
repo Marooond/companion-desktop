@@ -122,9 +122,27 @@ pub mod win {
         SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
-        SystemParametersInfoW, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        BringWindowToTop, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
+        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, GWL_STYLE, SPI_GETWORKAREA,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WS_CAPTION, WS_SYSMENU,
     };
+
+    /// Take the title-bar styles off a borderless window. tao keeps WS_CAPTION on undecorated windows,
+    /// and when such a window is active Windows 11 paints its caption behind transparent pixels at the
+    /// top (a white or tinted band). tao re-applies its styles whenever the window is shown, so call
+    /// this after every show.
+    pub fn strip_caption(hwnd: HWND) {
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let bare = style & !((WS_CAPTION.0 | WS_SYSMENU.0) as isize);
+            if bare != style {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, bare);
+                let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+            }
+        }
+    }
 
     /// Only `shapes` take clicks and are drawn; the rest of the window is click-through.
     pub fn set_hit_region(hwnd: HWND, shapes: &[HitShape], scale: f64) {

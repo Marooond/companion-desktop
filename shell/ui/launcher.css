@@ -43,8 +43,8 @@ html, body {
 }
 
 /* ---------------------------------------------------------------- the orb, on top */
-.mark { width: 96px; height: 96px; display: grid; place-items: center; margin-bottom: 4px; }
-.mark canvas { width: 84px; height: 84px; }
+.mark { width: 132px; height: 132px; display: grid; place-items: center; margin-bottom: 2px; }
+.mark canvas { width: 132px; height: 132px; }
 
 /* ---------------------------------------------------------------- the bar */
 .bar {

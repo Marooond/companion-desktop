@@ -78,6 +78,7 @@
       renderer = new OrbRenderer($('orb-canvas'), {
         style: o.style, accent: o.resting_colour, stateColours: o.state_colours,
         performance: settings.performance.mode, shapeShift: o.shape_shift, background: null,
+        backdrop: true, scale: o.size_px / slotSize(),
         reducedMotion: o.animation !== 'full' ? true : undefined
       });
       renderer.start();
@@ -87,6 +88,7 @@
       renderer.stateColours = Object.assign({}, renderer.stateColours, o.state_colours || {});
       renderer.setPerformance(settings.performance.mode);
       renderer.shapeShift = o.shape_shift;
+      renderer.scale = o.size_px / slotSize();
     }
     if (o.animation !== 'full') renderer.reducedMotion = true;
     else renderer.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -156,6 +158,7 @@
       if (!lastView || lastView.shape !== v.shape) renderer.setShape(v.shape);
     }
     orbEl.classList.toggle('grown', v.grown);
+    if (renderer) renderer.setZoom(v.grown ? 1.14 : 1);
 
     if (force || !lastView || lastView.lines !== v.lines || lastView.status !== v.status) drawLines(v.lines, v.status);
     setBoxOpen(v.open && !launcherOpen);

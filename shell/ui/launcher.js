@@ -15,6 +15,7 @@
   var settings = { orb: {}, message_box: { auto_hide_s: 6, theme: 'system' }, performance: { mode: 'balanced' } };
   var state = OverlayState.create();
   var renderer = null;
+  var FULL_FPS = { eco: 20, balanced: 30, max: 60 };
   var shown = false;
   var hovering = false;
   var history = [], histIndex = 0;
@@ -41,14 +42,19 @@
       renderer = new OrbRenderer($('orb-canvas'), {
         style: o.style || 'nebula', accent: o.resting_colour || '#38E1FF', stateColours: o.state_colours || {},
         performance: settings.performance.mode || 'balanced', shapeShift: o.shape_shift !== false, background: null,
+        backdrop: true, scale: 0.78,
+        // the popup is only open while you use it, so it animates at the mode's full rate even when idle
+        idleFps: FULL_FPS[settings.performance.mode] || 30,
         reducedMotion: o.animation && o.animation !== 'full' ? true : undefined
       });
       if (shown) renderer.start();
+      updateRegion();                                 // the hit area follows the orb's drawn size
     } else {
       renderer.setStyle(o.style || 'nebula');
       renderer.setAccent(o.resting_colour || '#38E1FF');
       renderer.stateColours = Object.assign({}, renderer.stateColours, o.state_colours || {});
       renderer.setPerformance(settings.performance.mode || 'balanced');
+      renderer.idleFps = FULL_FPS[settings.performance.mode] || 30;
       renderer.shapeShift = o.shape_shift !== false;
     }
     render(true);
@@ -63,7 +69,9 @@
       queued = false;
       var shapes = [];
       var m = mark.getBoundingClientRect(), b = bar.getBoundingClientRect();
-      shapes.push({ x: m.left, y: m.top, w: m.width, h: m.height, ellipse: true });
+      // exactly the orb's bead, so no transparent corner of the mark is ever part of the window
+      var rr = renderer ? renderer.drawnRadius() + 1 : m.width / 2, mx = m.left + m.width / 2, my = m.top + m.height / 2;
+      shapes.push({ x: mx - rr, y: my - rr, w: 2 * rr, h: 2 * rr, ellipse: true });
       shapes.push({ x: b.left, y: b.top, w: b.width, h: b.height, radius: 16 });
       if (!results.hidden) {
         var r = results.getBoundingClientRect();
@@ -125,8 +133,12 @@
     if (!text) return;
     history.push(text); histIndex = history.length;
     input.value = '';
+    if (renderer) renderer.pulse(0.6, 0.8);           // the swarm takes the command in
     send({ cmd: 'text', text: text });
   });
+
+  // a small ripple through the orb as you type
+  input.addEventListener('input', function () { if (renderer) renderer.pulse(0.12); });
 
   input.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') { e.preventDefault(); hide(true); }

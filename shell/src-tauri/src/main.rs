@@ -99,7 +99,7 @@ fn set_hit_region(window: WebviewWindow, shapes: Vec<HitShape>) -> Result<(), St
 // ---------------------------------------------------------------------------- the typing popup
 
 const LAUNCHER_W: f64 = 680.0; // CSS px: orb on top, the bar, and room for results underneath
-const LAUNCHER_H: f64 = 470.0;
+const LAUNCHER_H: f64 = 506.0;
 
 fn show_launcher(app: &AppHandle) -> Result<(), String> {
     let w = app.get_webview_window("launcher").ok_or("no launcher window")?;
@@ -128,6 +128,7 @@ fn show_launcher(app: &AppHandle) -> Result<(), String> {
     w.set_size(PhysicalSize::new(pw as u32, ph as u32)).map_err(|e| e.to_string())?;
     w.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
     w.show().map_err(|e| e.to_string())?;
+    if let Ok(h) = w.hwnd() { overlay::win::strip_caption(h); }
     overlay::win::focus(me);
     let _ = w.set_focus();
     shell_event(app, json!({"ev": "launcher", "open": true}));

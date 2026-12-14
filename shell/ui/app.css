@@ -50,11 +50,9 @@ html, body {
   cursor: pointer;
   outline: none;
 }
-.orb canvas {
-  width: var(--orb); height: var(--orb);
-  transition: transform 220ms cubic-bezier(.2, .8, .2, 1);
-}
-.orb.grown canvas { transform: scale(1.14); }
+/* The canvas fills the slot; the engine draws the orb at --orb inside it and leaves the margin for
+   its glow. Growing is drawn by the engine (setZoom), never by scaling the bitmap, so it stays sharp. */
+.orb canvas { width: var(--slot); height: var(--slot); }
 
 body[data-corner$="right"]  .orb { right: 0; }
 body[data-corner$="left"]   .orb { left: 0; }
