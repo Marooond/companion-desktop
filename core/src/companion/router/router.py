@@ -156,13 +156,82 @@ def parse_keys(phrase: str) -> list[str] | None:
 MONITOR_WORDS = r"(?:monitor|screen|display)"
 
 
+
+# ---------------------------------------------------------------------------- pointing by description
+ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8,
+            "ninth": 9, "tenth": 10, "eleventh": 11, "twelfth": 12, "last": -1, "second last": -2,
+            "second to last": -2, "last but one": -2, "penultimate": -2}
+ORD = (r"(?:\d{1,2}(?:st|nd|rd|th)?|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|"
+       r"twelfth|second (?:to )?last|last but one|penultimate|last)")
+POINT_VERB = (r"(?P<verb>click on|click|press|open|select|choose|pick|tap on|tap|right click on|right click|"
+              r"double click on|double click|hover over|hover on|mouse over|point at|point to|highlight|show me)")
+THING = (r"(?: (?P<thing>one|item|result|link|icon|button|tile|tab|option|entry|product|thing|video|card|image|"
+         r"picture|file|folder|song|track|photo))?")
+# what the noun says about where to look: icons and buttons sit in bars; files and results in lists and grids
+THING_KIND = {"icon": "button", "button": "button", "tab": "button", "result": "item", "link": "item", "tile": "item",
+              "entry": "item", "product": "item", "video": "item", "card": "item", "image": "item",
+              "picture": "item", "file": "item", "folder": "item", "song": "item", "track": "item", "photo": "item"}
+WHERE = (r"(?: (?:in|on|from|at) the (?P<where>toolbar|tool bar|list|grid|results|menu|sidebar|side bar|"
+         r"top row|bottom row))?")
+LEAD = r"(?:(?:no|nope|actually|sorry|i like|i want|i'd like|i would like|go with|try|now|ok|okay) )*"
+TAIL = r"(?: please| for me)?"
+PICKS = {"cheapest": "cheapest", "least expensive": "cheapest", "lowest priced": "cheapest",
+         "most expensive": "dearest", "priciest": "dearest", "dearest": "dearest", "best rated": "best_rated",
+         "highest rated": "best_rated", "top rated": "best_rated", "best reviewed": "best_rated",
+         "most reviewed": "most_reviews", "most popular": "most_reviews"}
+RELATIVE = {"before": "before", "after": "after", "next to": "right", "beside": "right", "to the left of": "left",
+            "left of": "left", "to the right of": "right", "right of": "right", "under": "below", "below": "below",
+            "underneath": "below", "above": "above", "over": "above"}
+POINT_COLOURS = ("red", "orange", "yellow", "green", "blue", "purple", "pink", "brown", "black", "white", "grey",
+                 "gray")
+
+
+def ordinal(word: str | None) -> int | None:
+    if not word:
+        return None
+    w = word.strip()
+    m = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?", w)
+    if m:
+        return int(m.group(1))
+    if w in ORDINALS:
+        return ORDINALS[w]
+    n = parse_number(w)
+    return int(n) if n is not None and n == int(n) and 0 < n < 100 else None
+
+
+def _point_action(verb: str | None) -> dict:
+    v = (verb or "click").strip()
+    if v.startswith(("hover", "mouse", "point")):
+        return {"action": "hover"}
+    if v in ("highlight", "show me"):
+        return {"action": "highlight"}
+    if v.startswith("right"):
+        return {"action": "click", "button": "right"}
+    if v.startswith("double"):
+        return {"action": "click", "double": True}
+    return {"action": "click"}
+
+
+def _where(selector: dict, where: str | None) -> dict:
+    if not where:
+        return selector
+    where = where.replace("tool bar", "toolbar").replace("side bar", "sidebar")
+    if where == "top row":
+        selector.setdefault("row", 1)
+    elif where == "bottom row":
+        selector.setdefault("row", -1)
+    else:
+        selector["in"] = {"results": "list", "sidebar": "list"}.get(where, where)
+    return selector
+
+
 class Router:
     def __init__(self, catalog: Catalog | None = None, threshold: float = 0.85):
         self.catalog = catalog or Catalog()
         self.threshold = threshold
         self._matchers: list[Callable[[str], RouteResult | None]] = [
             self._undo, self._media, self._timer, self._screenshot, self._system, self._persona,
-            self._layout, self._window_state, self._snap, self._move, self._close, self._input,
+            self._layout, self._window_state, self._snap, self._move, self._close, self._point, self._input,
             self._play, self._search, self._open,
         ]
 
@@ -644,6 +713,49 @@ class Router:
             return _act("layout", hits[0][1], action="restore", name=hits[0][0])
         if re.search(r"\b(mode|layout|setup)$", t):
             return _handoff(f"no saved layout called '{name}'", intent="layout", name=name)
+        return None
+
+    def _point(self, t: str):
+        """"click the third one", "second row, third place", "the cheapest one", "no, the one before it":
+        the executor reads the screen and the counting happens in tested code, not here."""
+        verb = POINT_VERB
+        # second row, third place (the verb may come first or last: "…third place, click it")
+        m = _fm(rf"{LEAD}(?:{verb} )?(?:on )?(?:the )?(?:(?:one|item|product|thing|result) )?(?:(?:on|in) )?the (?P<row>{ORD}) "
+                rf"row (?:the )?(?P<col>{ORD})(?: (?:place|one|item|column|along|position|from the left))?"
+                rf"(?: (?P<verb2>click|open|select|pick|choose)(?: on)? it)?{TAIL}", t)             or _fm(rf"{LEAD}(?:{verb} )?(?:on )?(?:the )?(?:one|item)? ?(?:on|in)? ?row (?P<row>\w+) "
+                   rf"(?:item|place|column|col|number|position) (?P<col>\w+){TAIL}", t)             or _fm(rf"{LEAD}(?:{verb} )?(?:on )?the (?P<col>{ORD}){THING} (?:on|in) the (?P<row>{ORD}) row{TAIL}", t)
+        if m:
+            row, col = ordinal(m["row"]), ordinal(m["col"])
+            if row is None or col is None:
+                return None
+            verb_word = m["verb"] if "verb" in m.groupdict() else None
+            verb_word = verb_word or (m.groupdict().get("verb2"))
+            return _act("point", target={"row": row, "col": col}, **_point_action(verb_word))
+        # the third one / the last icon in the toolbar
+        m = _fm(rf"{LEAD}{verb} (?:on )?the (?P<ord>{ORD}){THING}{WHERE}{TAIL}", t)
+        if m and ordinal(m["ord"]) is not None:
+            target = _where({"index": ordinal(m["ord"])}, m["where"])
+            if "row" in target:
+                target["col"] = target.pop("index")
+            if m["thing"] in THING_KIND and "in" not in target:
+                target["kind"] = THING_KIND[m["thing"]]
+            return _act("point", target=target, **_point_action(m["verb"]))
+        # the cheapest one
+        m = _fm(rf"{LEAD}{verb} (?:on )?the (?P<pick>{'|'.join(PICKS)}){THING}{WHERE}{TAIL}", t)
+        if m:
+            return _act("point", target=_where({"pick": PICKS[m["pick"]]}, m["where"]), **_point_action(m["verb"]))
+        # no, the one before it / click the one under that
+        m = _fm(rf"{LEAD}(?:{verb} )?(?:on )?the (?:one|item|thing)? ?(?P<rel>{'|'.join(RELATIVE)}) "
+                rf"(?:it|that|this|that one|this one|the last one){TAIL}", t)             or _fm(rf"{LEAD}{verb} the (?P<rel2>next|previous) (?:one|item|result){TAIL}", t)
+        if m:
+            rel = RELATIVE[m["rel"]] if m.groupdict().get("rel") else ("after" if m["rel2"] == "next" else "before")
+            verb_word = m.groupdict().get("verb")
+            return _act("point", target={"from": "last", "dir": rel}, **_point_action(verb_word))
+        # the red one
+        m = _fm(rf"{LEAD}{verb} (?:on )?the (?:one with the )?(?P<colour>{'|'.join(POINT_COLOURS)})"
+                rf"(?: one| coloured one| colored one| cover| one with the \w+)?{TAIL}", t)
+        if m:
+            return _act("point", target={"colour": m["colour"]}, **_point_action(m["verb"]))
         return None
 
     def _input(self, t: str):

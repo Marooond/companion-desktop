@@ -579,3 +579,42 @@ def test_the_right_one_means_the_right_screen(router):
     assert [x[1]["monitor"] for x in s] == ["left", "right"]
     check(router, "move this to monitor one", "window_move", monitor="1")
     check(router, "move it to the other one", "window_move", monitor="other")
+
+
+# ---------------------------------------------------------------- pointing by description (no tokens)
+@pytest.mark.parametrize("text,target,extra", [
+    ("click the third one", {"index": 3}, {}),
+    ("Click on the 2nd result", {"index": 2, "kind": "item"}, {}),
+    ("I like the one on the second row, third place, click it", {"row": 2, "col": 3}, {}),
+    ("click the second row third one", {"row": 2, "col": 3}, {}),
+    ("click row 2 item 3", {"row": 2, "col": 3}, {}),
+    ("click the last one on the top row", {"row": 1, "col": -1}, {}),
+    ("no, the one before it", {"from": "last", "dir": "before"}, {}),
+    ("click the one next to it", {"from": "last", "dir": "right"}, {}),
+    ("click the one under that", {"from": "last", "dir": "below"}, {}),
+    ("click the next one", {"from": "last", "dir": "after"}, {}),
+    ("open the cheapest one", {"pick": "cheapest"}, {}),
+    ("click the best rated one", {"pick": "best_rated"}, {}),
+    ("click the third icon in the toolbar", {"index": 3, "in": "toolbar"}, {}),
+    ("click the second result", {"index": 2, "kind": "item"}, {}),
+    ("hover over the last icon in the toolbar", {"index": -1, "in": "toolbar"}, {"action": "hover"}),
+    ("right click the second file", {"index": 2, "kind": "item"}, {"button": "right"}),
+    ("double click the first one", {"index": 1}, {"double": True}),
+    ("click the red one", {"colour": "red"}, {}),
+    ("highlight the fourth one", {"index": 4}, {"action": "highlight"}),
+])
+def test_pointing_is_handled_locally(router, text, target, extra):
+    r = router.route(text)
+    assert r.kind == "action" and r.intent == "point", (text, r)
+    assert r.slots["target"] == target
+    for k, v in extra.items():
+        assert r.slots[k] == v
+
+
+@pytest.mark.parametrize("text", ["click it", "select all", "open spotify", "press enter"])
+def test_pointing_doesnt_take_over_other_commands(router, text):
+    assert router.route(text).intent != "point"
+
+
+def test_pointing_and_then_asking_about_it_goes_to_claude(router):
+    assert router.route("click the second row third one and tell me about it").kind == "handoff"
