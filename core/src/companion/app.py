@@ -138,6 +138,16 @@ class Worker:
                     text, dry, meta = payload if len(payload) == 3 else (*payload, {})
                     route, out = self.companion.handle(text, dry_run=dry, meta=meta)
                     self.on_result("result", (route, out, meta))
+                elif kind == "review":       # the Review card window (UI Automation: this thread)
+                    method, params, rid = payload
+                    if method == "close":
+                        card = self.companion.executor.actions.forms.pending
+                        ok, data, out = self.companion.executor.review("cancel", {"id": card.id if card else ""})
+                    else:
+                        ok, data, out = self.companion.executor.review(method, params)
+                    if out is not None:
+                        self.companion.conversation.add_assistant(out.message, out.status)
+                    self.on_result("review", (rid, ok, data, out))
                 elif kind == "stop":
                     return
             except Exception as exc:  # keep the worker alive whatever happens

@@ -169,3 +169,50 @@ def test_claude_settings_changes_apply_like_settings_does(bridge):
     bridge.c.settings.update({"orb.size_px": 80}, source="claude")     # what the plan step does
     bridge.c.notify("settings_changes", {"orb.size_px": 80})
     assert wait_for(bridge, "settings")["settings"]["orb"]["size_px"] == 80
+
+
+# ---------------------------------------------------------------- the Review card window
+@pytest.fixture
+def form_bridge(bridge):
+    import json as _json
+
+    from fakes import FakeBrowser
+    page = FakeBrowser(bridge.c.platform)
+    forms = bridge.c.executor.actions.forms
+    forms._vault = lambda: _json.loads(_json.dumps({"fields": {"full_name": "Sam Rivers",
+                                                               "email": "sam@uni.example.ac.uk"}, "custom": []}))
+    forms.sleep = lambda s: None
+    bridge.page = page
+    return bridge
+
+
+def test_filling_a_form_opens_the_card_window_without_its_data(form_bridge):
+    form_bridge.handle({"cmd": "text", "text": "fill in this form"})
+    opened = wait_for(form_bridge, "review_open")
+    assert opened == {"ev": "review_open"}                     # the card's contents go only to its window
+    assert wait_for(form_bridge, "outcome")["status"] == "needs_confirmation"
+    form_bridge.handle({"cmd": "review", "from": "review", "id": 7, "method": "get"})
+    reply = wait_for(form_bridge, "reply")
+    assert reply["to"] == "review" and reply["ok"] and reply["result"]["submit"] == "Join"
+
+
+@pytest.mark.parametrize("sender", ["main", "settings", None])
+def test_only_the_card_window_can_confirm(form_bridge, sender):
+    form_bridge.handle({"cmd": "text", "text": "fill in this form"})
+    wait_for(form_bridge, "outcome")
+    card = form_bridge.c.executor.actions.forms.card()
+    form_bridge.c.executor.actions.forms.clock = lambda: 1e12        # well past the one-second wait
+    form_bridge.handle({"cmd": "review", "from": sender, "id": 1, "method": "confirm",
+                        "params": {"id": card["id"], "version": card["version"]}})
+    reply = wait_for(form_bridge, "reply")
+    assert not reply["ok"] and "Only the Review card" in reply["error"]["message"]
+    assert form_bridge.page.pressed == []
+
+
+def test_closing_the_card_window_cancels(form_bridge):
+    form_bridge.handle({"cmd": "text", "text": "fill in this form"})
+    wait_for(form_bridge, "outcome")
+    form_bridge.handle({"cmd": "review_closed", "from": "review"})
+    assert wait_for(form_bridge, "review_closed") == {"ev": "review_closed"}
+    out = wait_for(form_bridge, "outcome")
+    assert out["message"] == "Cancelled. Nothing was sent." and form_bridge.page.pressed == []

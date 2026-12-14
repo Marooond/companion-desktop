@@ -2,13 +2,15 @@
 
 The shell starts `companion core` and talks to it with one JSON object per line:
   shell -> core  {"cmd": ...}   hello, sync, text, talk, stop_speaking, undo, set {changes}, quit,
-                                rpc {id, method, params}, settings_closed
+                                rpc {id, method, params}, settings_closed,
+                                review {id, method, params}, review_closed
   core -> shell  {"ev": ...}    ready, apps, state, level, transcript, routed, reply_partial, outcome,
                                 notice, timer, settings, open_settings, type, error,
-                                reply {id, ok, result|error}
+                                reply {id, ok, result|error}, review_open, review_closed
 The shell adds "from": <window label> to every message, and delivers an event that has "to" only to
 that window. `rpc` (Settings' requests, including locked settings) is accepted only from the
-Settings window.
+Settings window, and `review` (the Review card's Confirm, Cancel, Edit and reveal) only from the
+Review card window: a click there is the only thing that can send a form.
 When the shell goes away its end of stdin closes and the core exits.
 """
 
@@ -27,6 +29,8 @@ from .router import RouteResult
 from .settings_service import SettingsService
 
 SETTINGS_WINDOW = "settings"
+REVIEW_WINDOW = "review"
+REVIEW_METHODS = ("get", "apply", "confirm", "cancel", "reveal")
 
 # intent -> orb shape while it runs (SPEC Part H3); "check" is shown by the shell once verified
 SHAPES = {"media": "play", "play_youtube": "play", "play_spotify": "play", "play_default": "play",
@@ -235,6 +239,19 @@ class Bridge:
         elif cmd == "settings_closed":
             if msg.get("from") == SETTINGS_WINDOW:
                 self._rpc_q.put(("close", {}, lambda ok, data: None))
+        elif cmd == "review":
+            sender, rid = msg.get("from"), msg.get("id")
+            method = str(msg.get("method") or "")
+            if sender != REVIEW_WINDOW or method not in REVIEW_METHODS:
+                # Claude, a web page or the overlay can't confirm a card: only a click in its window
+                self.send({"ev": "reply", "to": sender, "id": rid, "ok": False,
+                           "error": {"message": "Only the Review card can do that."}})
+                return
+            params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            self.worker.submit("review", (method, params, rid))
+        elif cmd == "review_closed":
+            if msg.get("from") == REVIEW_WINDOW:      # the card's window was closed: same as Cancel
+                self.worker.submit("review", ("close", {}, None))
         elif cmd == "quit":
             self.shutdown()
         else:
@@ -261,6 +278,16 @@ class Bridge:
                        "input_mode": meta.get("input_mode", "text")})
             if self.voice:
                 self.voice.on_outcome(route, out, meta)
+        elif kind == "review":
+            rid, ok, data, out = data
+            if rid is not None:
+                self.send({"ev": "reply", "to": REVIEW_WINDOW, "id": rid, "ok": ok,
+                           ("result" if ok else "error"): data})
+            if out is not None:
+                self.send({"ev": "outcome", "status": out.status, "message": out.message, "verified": out.verified,
+                           "intent": "review", "chat": False, "display": out.detail, "input_mode": "text"})
+                if self.voice and self.c.settings.get("voice.speak_replies"):
+                    self.voice.say(out.message)
         elif kind == "error":
             self.send({"ev": "error", "text": "Something went wrong running that. It's been logged."})
             print(f"worker error: {data}", file=sys.stderr, flush=True)
@@ -280,6 +307,9 @@ class Bridge:
             return
         if kind == "notice":
             self.send({"ev": "notice", "text": str(data)})
+            return
+        if kind in ("review_open", "review_closed"):    # no card data here: the card window asks for it
+            self.send({"ev": kind})
             return
         if kind == "settings":
             self.send({"ev": "settings", "settings": ui_settings(self.c.settings)})
