@@ -33,6 +33,7 @@ dependencies = [
     "cryptography>=44",
     "anthropic>=2.20.0",
     "kokoro-onnx>=0.6.1",
+    "websockets>=15",
 ]
 
 [project.scripts]

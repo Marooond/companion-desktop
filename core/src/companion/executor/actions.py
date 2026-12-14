@@ -101,6 +101,9 @@ class Actions:
         self.timers = Timers(platform.notify, lambda label: self.on_event("timer", label))
         from .forms import FormService
         self.forms = FormService(platform, settings, lambda kind, data: self.on_event(kind, data))
+        from ..research.cards import ResearchCards, domain_of
+        self.research = ResearchCards(settings, lambda kind, data: self.on_event(kind, data),
+                                      open_url=lambda url: self.do_open_site(url, domain_of(url)))
         self.context_window: WindowInfo | None = None   # "it" inside a sequence
 
     # ------------------------------------------------------------------ dispatch
