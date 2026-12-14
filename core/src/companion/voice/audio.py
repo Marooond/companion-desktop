@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import collections
+import re
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
 
 import numpy as np
 
@@ -166,6 +167,96 @@ class MicMeter:
             self._stop.set()
 
 
+# a sentence that ends like this isn't finished: "open spotify and…", "snap it to the…"
+TRAILING_WORDS = {"and", "then", "also", "or", "but", "to", "the", "a", "an", "into", "onto", "with", "of", "for",
+                  "my", "so", "plus", "um", "uh", "erm", "er", "because", "after", "before", "at", "by", "from",
+                  "your", "like"}
+
+
+def sounds_unfinished(text: str) -> bool:
+    t = (text or "").strip().lower()
+    if not t:
+        return False
+    if re.search(r"(,|\.\.\.|…|-|—)$", t):
+        return True
+    words = re.findall(r"[a-z']+", t)
+    return bool(words) and words[-1] in TRAILING_WORDS
+
+
+class Endpointer:
+    """Decides when you've finished talking.
+
+    After `early_after` seconds of silence it starts transcribing in the background while still
+    listening. At `end_silence` it stops if what you said sounds finished; if it ends mid-thought
+    ("…and", "…to the", a trailing comma) it keeps listening for up to `wait_more` seconds of
+    silence. Talking again throws the early transcript away and carries on as one utterance.
+    """
+
+    def __init__(self, end_silence: float, check: Callable[[np.ndarray], Any] | None = None,
+                 unfinished: Callable[[Any], bool] | None = None, early_after: float = 0.6,
+                 wait_more: float = 3.0, background: bool = True):
+        self.end_ms = end_silence * 1000
+        self.early_ms = min(early_after * 1000, self.end_ms)
+        self.more_ms = max(wait_more * 1000, self.end_ms)
+        self.check = check
+        self.unfinished = unfinished or (lambda result: False)
+        self.background = background
+        self.silent_ms = 0
+        self.cut: int | None = None          # frames to keep: the audio the early transcript saw
+        self.extended = False                # waited longer because it sounded unfinished
+        self._job: dict | None = None
+
+    def step(self, voiced: bool, frames: list[bytes]) -> bool:
+        """Feed one frame (after speech has started). True when the utterance is over."""
+        if voiced:
+            self.silent_ms, self._job = 0, None
+            return False
+        self.silent_ms += FRAME_MS
+        if self.check is not None and self._job is None and self.silent_ms >= self.early_ms:
+            self._start(frames)
+        if self.silent_ms < self.end_ms:
+            return False
+        job = self._job
+        if self.silent_ms >= self.more_ms:
+            self.cut = job["n"] if job else None
+            return True
+        if job is None:
+            return True
+        if not job["done"].is_set():
+            return False                     # still transcribing: keep listening (up to wait_more)
+        if job["error"] is None and self.unfinished(job["result"]):
+            self.extended = True
+            return False
+        self.cut = job["n"]
+        return True
+
+    def _start(self, frames: list[bytes]) -> None:
+        job = {"n": len(frames), "done": threading.Event(), "result": None, "error": None}
+        audio = Recorder._to_float(frames)
+
+        def run():
+            try:
+                job["result"] = self.check(audio)
+            except Exception as exc:          # the normal transcription afterwards will report it
+                job["error"] = exc
+            finally:
+                job["done"].set()
+        self._job = job
+        if self.background:
+            threading.Thread(target=run, name="stt-early", daemon=True).start()
+        else:
+            run()
+
+    def reuse(self, audio: np.ndarray | None, timeout: float = 30.0):
+        """The early transcript, if it was made from exactly this audio (else None)."""
+        job = self._job
+        if audio is None or job is None or job["n"] * FRAME != len(audio):
+            return None
+        if not job["done"].wait(timeout) or job["error"] is not None:
+            return None
+        return job["result"]
+
+
 class Recorder:
     def __init__(self, device: str | None = None, on_level: Callable[[float], None] | None = None,
                  sensitivity: float | None = None):
@@ -182,12 +273,15 @@ class Recorder:
         except Exception:
             pass   # reported properly when listening actually starts
 
-    def record_utterance(self, start_timeout: float = 6.0, end_silence: float = 0.9, max_seconds: float = 25.0,
+    def record_utterance(self, start_timeout: float = 6.0, end_silence: float = 0.9, max_seconds: float = 30.0,
                          cancel: threading.Event | None = None,
-                         on_speech_start: Callable[[], None] | None = None) -> np.ndarray | None:
+                         on_speech_start: Callable[[], None] | None = None,
+                         endpointer: Endpointer | None = None) -> np.ndarray | None:
         """Block until one utterance is captured. Returns float32 mono 16 kHz audio, or None if
         nobody spoke before start_timeout or it was cancelled."""
         import sounddevice as sd
+
+        ep = endpointer or Endpointer(end_silence)
 
         vad = silero_vad()
         cancel = cancel or threading.Event()
@@ -208,7 +302,6 @@ class Recorder:
             resample = _Resampler(rate)
             with stream:
                 started = False
-                silent_ms = 0
                 t0 = time.monotonic()
                 while not cancel.is_set():
                     data, _overflow = stream.read(stream.blocksize)
@@ -232,9 +325,8 @@ class Recorder:
                                 return None
                             continue
                         frames.append(raw)
-                        silent_ms = 0 if voiced else silent_ms + FRAME_MS
-                        if silent_ms >= end_silence * 1000 or len(frames) * FRAME_MS >= max_seconds * 1000:
-                            return self._to_float(frames)
+                        if ep.step(voiced, frames) or len(frames) * FRAME_MS >= max_seconds * 1000:
+                            return self._to_float(frames[: ep.cut] if ep.cut else frames)
                 return None
         except sd.PortAudioError as exc:
             raise MicError(f"Microphone problem: {exc}") from exc

@@ -47,6 +47,18 @@ class Companion:
             user_aliases={**(s.get("router.site_aliases") or {}), **(s.get("router.app_aliases") or {})},
         )
 
+    def vocabulary(self) -> list[str]:
+        """Names the speech model should expect: what's open now, then your own names for things."""
+        s = self.settings
+        names = [s.get("assistant.name") or ""]
+        try:
+            names += [w.app_name for w in self.platform.recent_windows(12) if w.app_name]
+        except Exception:
+            pass
+        names += list((s.get("layouts") or {}).keys()) + list((s.get("monitors.aliases") or {}).keys())
+        names += list((s.get("router.app_aliases") or {}).keys()) + list((s.get("router.site_aliases") or {}).keys())
+        return [n for n in names if n]
+
     def subscribe(self, listener: Listener) -> None:
         self._listeners.append(listener)
 

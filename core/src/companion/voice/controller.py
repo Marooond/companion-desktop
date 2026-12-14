@@ -10,9 +10,9 @@ from typing import Callable
 
 from ..router import RouteResult
 from ..settings import app_data_dir
-from .audio import MicError, Recorder
+from .audio import Endpointer, MicError, Recorder, sounds_unfinished
 from .hotkey import GlobalHotkey, HotkeyError
-from .stt import Transcriber
+from .stt import Transcriber, stt_prompt
 from .tts import Speaker
 
 # SPEC Part C §6 "just do it" tier: run even when speech recognition was unsure
@@ -185,10 +185,14 @@ class VoiceController:
         self._set("listening")
         rec = Recorder(self.settings.get("voice.input_device"), self.on_level,
                        self.settings.get("voice.mic_sensitivity"))
+        hint = self._stt_hint()
+        # transcribe as soon as you pause, and keep listening if it sounds like there's more to come
+        ep = Endpointer(float(self.settings.get("voice.end_silence_ms") or 1200) / 1000,
+                        check=lambda a: self.stt.transcribe(a, hint),
+                        unfinished=lambda tr: sounds_unfinished(tr.text))
         audio = rec.record_utterance(
             start_timeout=float(self.settings.get("voice.follow_up_s") or 4) if follow_up else 7.0,
-            end_silence=float(self.settings.get("voice.end_silence_ms") or 800) / 1000,
-            cancel=self._cancel)
+            cancel=self._cancel, endpointer=ep)
         if audio is None:
             self._set("idle")
             if self._pending and follow_up:
@@ -199,7 +203,7 @@ class VoiceController:
             return
 
         self._set("thinking")
-        tr = self.stt.transcribe(audio)
+        tr = ep.reuse(audio) or self.stt.transcribe(audio, hint)
         min_conf = float(self.settings.get("voice.stt_min_confidence") or 0.35)
         if not tr.text or tr.confidence < min_conf:
             if follow_up and not self._pending:
@@ -228,6 +232,13 @@ class VoiceController:
             self.say(f"Did you say: {tr.text.rstrip('.?!')}?", follow_up=True)
             return
         self.submit(tr.text, {"input_mode": "voice", "stt_confidence": tr.confidence})
+
+    def _stt_hint(self) -> str:
+        """Names the speech model should expect: open apps, layouts, screen names."""
+        try:
+            return stt_prompt(self.c.vocabulary())
+        except Exception:
+            return ""
 
     # ---------------------------------------------------------------- replies
     def on_outcome(self, route: RouteResult, outcome, meta: dict) -> None:

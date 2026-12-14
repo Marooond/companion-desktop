@@ -21,7 +21,7 @@
     "stt_model": "auto",
     "stt_threshold": 0.6,
     "stt_min_confidence": 0.35,
-    "end_silence_ms": 800,
+    "end_silence_ms": 1200,
     "follow_up_s": 4,
     "input_device": null,
     "output_device": null,

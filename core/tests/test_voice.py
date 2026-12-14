@@ -141,7 +141,7 @@ class FakeSTT:
     def preload_async(self, *a, **k):
         pass
 
-    def transcribe(self, audio):
+    def transcribe(self, audio, hint=""):
         return FakeSTT.script.pop(0)
 
 
@@ -335,3 +335,122 @@ def test_silero_wrapper_finds_model_without_importing_openwakeword(monkeypatch):
         monkeypatch.delitem(sys.modules, name)
     assert _silero_path().endswith("silero_vad.onnx")
     assert "openwakeword" not in sys.modules
+
+
+# ---------------------------------------------------------------- knowing when you've finished
+@pytest.mark.parametrize("text, more", [
+    ("Open Spotify and", True), ("Open Spotify and.", True), ("snap it to the", True), ("open spotify,", True),
+    ("Open Spotify and then", True), ("um", True), ("search for", True),
+    ("Open Spotify.", False), ("turn it on", False), ("zoom in", False), ("snap this", False), ("", False),
+])
+def test_sounds_unfinished(text, more):
+    from companion.voice.audio import sounds_unfinished
+    assert sounds_unfinished(text) is more
+
+
+def _speech(sr, seconds):
+    t = np.arange(int(sr * seconds)) / sr
+    return (8000 * np.sin(2 * np.pi * 220 * t)).astype(np.int16)
+
+
+def test_recorder_waits_when_it_sounds_unfinished_and_keeps_both_halves(fake_audio):
+    audio, use = fake_audio
+    sr = audio.SAMPLE_RATE
+    gap = np.zeros(int(sr * 1.8), np.int16)          # longer than the normal 1.2 s pause
+    use(np.concatenate([np.zeros(sr // 2, np.int16), _speech(sr, 1), gap, _speech(sr, 1),
+                        np.zeros(5 * sr, np.int16)]))
+    calls = []
+
+    def check(a):
+        calls.append(len(a) / sr)
+        return "Open Spotify and" if len(calls) == 1 else "Open Spotify and play lofi."
+    ep = audio.Endpointer(1.2, check=check, unfinished=audio.sounds_unfinished, background=False)
+    out = audio.Recorder().record_utterance(start_timeout=5, endpointer=ep)
+    assert len(out) / sr > 3.5                      # both halves, as one utterance
+    assert ep.extended and len(calls) == 2
+    assert ep.reuse(out) == "Open Spotify and play lofi."     # no second transcription needed
+
+
+def test_recorder_stops_at_the_normal_pause_when_finished(fake_audio):
+    audio, use = fake_audio
+    sr = audio.SAMPLE_RATE
+    use(np.concatenate([np.zeros(sr // 2, np.int16), _speech(sr, 1), np.zeros(1 * sr, np.int16),
+                        _speech(sr, 1), np.zeros(5 * sr, np.int16)]))
+    ep = audio.Endpointer(0.8, check=lambda a: "Open Spotify.", unfinished=audio.sounds_unfinished,
+                          background=False)
+    out = audio.Recorder().record_utterance(start_timeout=5, endpointer=ep)
+    assert len(out) / sr < 2.0 and not ep.extended   # the second burst is a new command
+    assert ep.reuse(out) == "Open Spotify."
+
+
+def test_talking_again_throws_the_early_transcript_away(fake_audio):
+    audio, use = fake_audio
+    sr = audio.SAMPLE_RATE
+    use(np.concatenate([np.zeros(sr // 2, np.int16), _speech(sr, 1), np.zeros(int(sr * 0.9), np.int16),
+                        _speech(sr, 1), np.zeros(5 * sr, np.int16)]))
+    seen = []
+    ep = audio.Endpointer(1.2, check=lambda a: seen.append(len(a)) or f"part {len(seen)}",
+                          unfinished=audio.sounds_unfinished, background=False)
+    out = audio.Recorder().record_utterance(start_timeout=5, endpointer=ep)
+    assert len(seen) == 2 and ep.reuse(out) == "part 2"   # the 0.9 s pause was shorter than 1.2 s
+    assert len(out) / sr > 2.5
+
+
+def test_a_failed_early_transcript_is_not_reused(fake_audio):
+    audio, use = fake_audio
+    sr = audio.SAMPLE_RATE
+    use(np.concatenate([np.zeros(sr // 2, np.int16), _speech(sr, 1), np.zeros(5 * sr, np.int16)]))
+
+    def boom(a):
+        raise RuntimeError("model fell over")
+    ep = audio.Endpointer(0.8, check=boom, background=False)
+    out = audio.Recorder().record_utterance(start_timeout=5, endpointer=ep)
+    assert out is not None and ep.reuse(out) is None
+
+
+def test_stt_prompt_adds_names_once():
+    from companion.voice.stt import PROMPT, stt_prompt
+    assert stt_prompt([]) == PROMPT
+    p = stt_prompt(["Obsidian", "obsidian", "Veritasium", ""])
+    assert p.endswith("Names: Obsidian, Veritasium.")
+
+
+# ---------------------------------------------------------------- GPU speech recognition
+class _Seg:
+    def __init__(self, text):
+        self.text, self.avg_logprob, self.no_speech_prob = text, -0.05, 0.01
+
+
+def test_gpu_plan_and_fallback_to_cpu(monkeypatch, tmp_path, isolated_app_data):
+    from companion.settings import Settings
+    from companion.voice import stt
+    monkeypatch.setattr(stt, "cuda_ready", lambda: True)
+    t = stt.Transcriber(Settings(), tmp_path)
+    assert t.plan() == (stt.GPU_MODEL, None) and t.device == "cuda"
+
+    loaded = []
+
+    class Model:
+        def __init__(self, name, device, **kw):
+            loaded.append((name, device))
+            self.device = device
+
+        def transcribe(self, audio, **kw):
+            if self.device == "cuda":
+                raise RuntimeError("Library cudnn_ops64_9.dll is not found")
+            return iter([_Seg("open spotify")]), None
+    import faster_whisper
+    monkeypatch.setattr(faster_whisper, "WhisperModel", Model)
+    out = t.transcribe(np.zeros(16000, np.float32))
+    assert out.text == "open spotify"
+    assert loaded[0] == (stt.GPU_MODEL, "cuda") and loaded[1][1] == "cpu"
+    assert t.plan()[0] != stt.GPU_MODEL and t.device == "cpu"      # stays on the CPU after that
+
+
+def test_eco_mode_keeps_speech_on_the_cpu(monkeypatch, tmp_path, isolated_app_data):
+    from companion.settings import Settings
+    from companion.voice import stt
+    monkeypatch.setattr(stt, "cuda_ready", lambda: True)
+    s = Settings()
+    s.update({"performance.mode": "eco"}, source="settings_ui")
+    assert stt.Transcriber(s, tmp_path).plan() == stt.PLANS["eco"]
