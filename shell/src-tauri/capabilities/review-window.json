@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "review",
+  "description": "What the Review card window may do: listen for events, focus and close itself, call the shell's own commands.",
+  "windows": [
+    "review"
+  ],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-close",
+    "core:window:allow-set-focus"
+  ]
+}

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review before submitting</title>
+<link rel="stylesheet" href="review.css">
+</head>
+<body>
+  <div class="card" id="card" aria-busy="true">
+    <header class="head">
+      <div class="lock" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+      </div>
+      <div class="titles">
+        <div class="kicker" id="kicker">Review before submitting</div>
+        <h1 id="title">Loading the card…</h1>
+        <div class="site" id="site"></div>
+      </div>
+    </header>
+
+    <div class="total" id="total" hidden></div>
+    <ul class="warnings" id="warnings" hidden></ul>
+
+    <section class="body" id="body" aria-live="polite">
+      <table class="rows" id="rows"><tbody></tbody></table>
+      <div class="boxes" id="boxes"></div>
+      <details class="shot" id="shot" hidden>
+        <summary>Screenshot of the filled form</summary>
+        <img id="shot-img" alt="The form as it is now in your browser">
+      </details>
+    </section>
+
+    <footer class="foot">
+      <div class="status" id="status" role="status"></div>
+      <div class="actions">
+        <button class="btn ghost" id="edit" type="button">Edit</button>
+        <span class="spacer"></span>
+        <button class="btn" id="cancel" type="button">Cancel</button>
+        <button class="btn primary" id="confirm" type="button" disabled>
+          <span class="fill" id="confirm-fill" aria-hidden="true"></span>
+          <span class="label" id="confirm-label">Confirm</span>
+        </button>
+      </div>
+      <div class="hint" id="hint"></div>
+    </footer>
+  </div>
+  <script src="review-model.js"></script>
+  <script src="review.js"></script>
+</body>
+</html>

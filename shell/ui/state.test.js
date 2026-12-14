@@ -158,3 +158,15 @@ test('a chat reply that failed still shows red; a question has no tone', () => {
   assert.equal(S.view(s, t).lines[1].tone, '');
   assert.equal(S.view(s, t).orb, 'idle');
 });
+
+test('a Review card waiting turns the orb amber with a shield until it closes', () => {
+  let { s, t } = run([{ ev: 'ready' }, { ev: 'routed', text: 'fill in this form', shape: 'orb' },
+    { ev: 'review_open' },
+    { ev: 'outcome', status: 'needs_confirmation', message: 'Check the card, then confirm.', verified: false }]);
+  let v = S.view(s, t + 100);
+  assert.equal(v.orb, 'confirm');
+  assert.equal(v.shape, 'shield');
+  assert.equal(s.lines.at(-1).tone, 'warn');
+  s = S.reduce(s, { ev: 'review_closed' }, t + 200);
+  assert.equal(S.view(s, t + 300).orb, 'idle');
+});

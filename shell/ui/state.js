@@ -19,6 +19,7 @@
       changedAt: 0,
       typing: false,
       core: 'starting',           // starting | up | down | failed
+      review: false,              // a Review & Confirm card is waiting for a click
       dismissed: false
     };
   }
@@ -37,7 +38,8 @@
     s.dismissed = false;
   }
 
-  var TONE = { done: 'ok', needs_attention: 'warn', needs_claude: '', question: '', failed: 'bad', refused: 'bad' };
+  var TONE = { done: 'ok', needs_attention: 'warn', needs_claude: '', question: '', failed: 'bad', refused: 'bad',
+               needs_confirmation: 'warn' };
 
   function reduce(prev, ev, now) {
     var s = copy(prev);
@@ -77,6 +79,12 @@
       case 'notice':
         say(s, now, { kind: 'notice', text: ev.text, tone: 'warn' }, false);
         break;
+      case 'review_open':
+        s.review = true;
+        break;
+      case 'review_closed':
+        s.review = false;
+        break;
       case 'hint':
         say(s, now, { kind: 'notice', text: ev.text, tone: '' }, false);
         break;
@@ -89,7 +97,7 @@
         s.flash = { state: 'error', shape: null, until: now + FLASH_MS };
         break;
       case 'core_down':
-        s.core = 'down'; s.busy = false; s.voice = 'idle';
+        s.core = 'down'; s.busy = false; s.voice = 'idle'; s.review = false;
         say(s, now, { kind: 'notice', text: ev.text, tone: 'warn' }, true);
         break;
       case 'core_failed':
@@ -116,9 +124,11 @@
     else if (flash) orb = flash.state;
     else if (s.core === 'failed') orb = 'error';
     else if (s.core !== 'up' || s.busy) orb = 'thinking';
+    else if (s.review && s.voice !== 'speaking') orb = 'confirm';  // amber, slow: a card waits for you
     else orb = s.voice;
 
-    var shape = flash && flash.shape ? flash.shape : ((s.busy || s.voice === 'speaking') ? s.shape : 'orb');
+    var shape = flash && flash.shape ? flash.shape : ((s.busy || s.voice === 'speaking') ? s.shape :
+      (orb === 'confirm' ? 'shield' : 'orb'));
 
     var autoHide = opts.autoHideMs == null ? 6000 : opts.autoHideMs;
     var active = s.voice === 'listening' || s.voice === 'speaking' || s.busy;

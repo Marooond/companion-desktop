@@ -155,6 +155,53 @@ fn open_settings(app: &AppHandle, wizard: bool) -> Result<(), String> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------- review card window
+
+const REVIEW_W: f64 = 560.0;
+const REVIEW_H: f64 = 720.0;
+
+/// The Review & Confirm card (SPEC Part D): on top and focused, because it needs your click. It
+/// fetches the card from the core itself; closing it cancels the card.
+fn open_review(app: &AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("review") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let w = WebviewWindowBuilder::new(app, "review", WebviewUrl::App("review.html".into()))
+        .title("Review before submitting")
+        .inner_size(REVIEW_W, REVIEW_H)
+        .min_inner_size(440.0, 480.0)
+        .center()
+        .resizable(true)
+        .maximizable(false)
+        .minimizable(false)
+        .always_on_top(true)
+        .background_color(Color(14, 17, 23, 255))
+        .focused(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let core = Arc::clone(&app.state::<Shell>().core);
+    w.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            let _ = core.send(&json!({"cmd": "review_closed", "from": "review"}));
+        }
+    });
+    let _ = w.set_focus();
+    Ok(())
+}
+
+/// The core put a card up: open its window (from the reader thread, so on the main thread).
+pub(crate) fn review_opened(app: &AppHandle) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Err(e) = open_review(&h) {
+            eprintln!("couldn't open the review card: {e}");
+        }
+    });
+}
+
 /// The core says setup hasn't been done: open the wizard, once per run.
 pub(crate) fn first_run(app: &AppHandle) {
     if app.state::<Shell>().wizard_opened.swap(true, Ordering::SeqCst) {
