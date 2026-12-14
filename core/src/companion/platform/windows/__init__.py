@@ -147,6 +147,12 @@ class WindowsPlatform:
     def capture(self, rect: Rect) -> Path:
         return system.capture(rect, system.screenshots_dir(self.settings.get("screenshots.folder")))
 
+    def capture_jpeg(self, rect: Rect) -> bytes:
+        return system.capture_jpeg(rect)
+
+    def clipboard_text(self) -> str:
+        return system.clipboard_text()
+
     def copy_image(self, path: Path) -> bool:
         return system.copy_image(path)
 

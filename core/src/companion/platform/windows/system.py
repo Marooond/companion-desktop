@@ -98,6 +98,37 @@ def capture(rect: Rect, folder: Path) -> Path:
     return path
 
 
+def capture_jpeg(rect: Rect, max_side: int = 1568, quality: int = 80) -> bytes:
+    """A picture of the screen for Claude to look at: in memory only, never saved, scaled so the
+    long side is at most max_side (bigger costs more tokens and isn't read any better)."""
+    import mss
+    from PIL import Image
+    with mss.mss() as s:
+        shot = s.grab({"left": rect.left, "top": rect.top, "width": rect.width, "height": rect.height})
+    img = Image.frombytes("RGB", shot.size, shot.rgb)
+    img.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=quality)
+    return buf.getvalue()
+
+
+def clipboard_text(limit: int = 2000) -> str:
+    """The clipboard's text, if it holds text. Read-only, and only the first `limit` characters."""
+    import win32clipboard
+    for _ in range(3):
+        try:
+            win32clipboard.OpenClipboard()
+            try:
+                if not win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_UNICODETEXT):
+                    return ""
+                return str(win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT))[:limit]
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception:
+            time.sleep(0.05)       # another app has it open: try again shortly
+    return ""
+
+
 def copy_image(path: Path) -> bool:
     import win32clipboard
     from PIL import Image
