@@ -236,3 +236,29 @@ def test_action_log_written_and_redacted(ex, router, tmp_path):
 def test_redact_keys():
     fake = "sk-ant-api03-" + "x" * 40
     assert "sk-ant" not in redact(f"key={fake}")
+
+
+# ---------------------------------------------------------------- complex commands, end to end
+def test_open_play_and_snap_in_order(ex, router, plat):
+    out = run(ex, router, "open spotify, play some lofi and snap it to the left")
+    assert out.ok, out.message
+    spotify = plat.find_app_windows("Spotify")[0]
+    assert plat.placement[spotify.hwnd] == "snap-left"
+    assert any(c[0] == "spotify" or "lofi" in str(c) for c in plat.calls)
+
+
+def test_minimise_everything_else_and_undo(ex, router, plat):
+    other = plat.active_window()
+    out = run(ex, router, "open spotify and minimise everything else")
+    assert out.ok and "except Spotify" in out.message
+    spotify = plat.find_app_windows("Spotify")[0]
+    assert plat.placement[other.hwnd] == "minimise" and plat.placement[spotify.hwnd] != "minimise"
+    assert plat.active_window().hwnd == spotify.hwnd
+    run(ex, router, "undo")
+    assert plat.placement[other.hwnd] == "normal"
+
+
+def test_a_part_not_understood_runs_nothing_and_says_which(ex, router, plat):
+    out = run(ex, router, "open spotify, make me a sandwich and snap it left")
+    assert out.status == "needs_claude" and "make me a sandwich" in out.message
+    assert plat.calls == []

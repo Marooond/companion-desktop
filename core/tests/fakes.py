@@ -128,7 +128,9 @@ class FakePlatform:
     def play_spotify(self, q):
         self.calls.append(("play_spotify", q))
         self.media = MediaState("playing", q, "", "Spotify")
-        return FlowResult(True, f"Playing {q} on Spotify.", True)
+        win = (self.find_app_windows("Spotify") or [None])[0] or self.launch_app("Spotify")
+        self.focus(win)
+        return FlowResult(True, f"Playing {q} on Spotify.", True, window=win)
 
     # -- media
     def media_state(self):

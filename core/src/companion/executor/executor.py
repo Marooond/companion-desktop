@@ -27,6 +27,12 @@ class ClaudeNotConnected:
         if route.reason == "empty":
             return Outcome(NEEDS_CLAUDE, "I didn't catch anything.", False)
         from ..keychain import has_api_key
+        if route.reason == "part not understood" and route.slots.get("unknown"):
+            part = route.slots["unknown"]
+            how = "Add your API key in Settings → Brain" if not has_api_key() else "Turn Claude on in Settings → Brain"
+            return Outcome(NEEDS_CLAUDE, f"I didn't understand “{part}”, so I haven't done any of it. "
+                                         f"{how} and Claude can handle the whole thing.", False,
+                           detail=f"router: {route.reason}")
         if not has_api_key():
             msg = "That one needs Claude. Add your API key in Settings → Brain to turn it on."
         else:

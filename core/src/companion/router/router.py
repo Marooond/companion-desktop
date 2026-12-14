@@ -169,12 +169,15 @@ class Router:
             if corrected is not None:
                 result = corrected
         if result.kind == HANDOFF and result.reason not in ("question", "sensitive request", "empty"):
-            # commas separate steps too ("open spotify, move it left and maximise it")
-            split_text = normalise(text.replace(",", " and then "))[0]
+            # commas and full stops separate steps too ("open spotify, move it left. maximise it")
+            typed_at = re.search(r"\btype\b", text, re.I)   # text to type keeps its commas
+            cut = typed_at.start() if typed_at else len(text)
+            split_text = normalise(re.sub(r"[,;]|\.(?=\s|$)", " and then ", text[:cut]) + text[cut:])[0]
             split_text = re.sub(r"\s+so (that )?(i|we) (can|could)\b.*$", "", split_text).strip()
             seq = self._sequence(split_text)
             if seq is not None:
                 result = seq
+        _keep_typed_case(result, text)
         result.text, result.normalised = text, clean
         if result.kind == ACTION and result.confidence < self.threshold:
             result.kind = HANDOFF
@@ -222,22 +225,33 @@ class Router:
         return None
 
     # ------------------------------------------------------------------ sequences
+    def _ok(self, r: RouteResult | None) -> bool:
+        return r is not None and r.kind == ACTION and r.confidence >= self.threshold and r.intent != "undo"
+
     def _sequence(self, t: str) -> RouteResult | None:
-        """'minimise this and put it on the left' -> two steps. Every part must be a confident match."""
-        parts = [p for p in re.split(r"\s*(?:,\s*)?\b(?:and then|then|and)\b\s*|\s*,\s*", t) if p]
-        if not 2 <= len(parts) <= 4:
+        """'open spotify, play lofi and snap it left' -> ordered steps. Every part must be a confident
+        match: if one isn't, nothing runs (a half-done sequence is worse than none), and the handoff
+        says which part wasn't understood."""
+        parts = split_steps(t)
+        if len(parts) < 2 and not (parts and VERB_SPLIT.search(parts[0])):
             return None
         steps: list[RouteResult] = []
-        for i, part in enumerate(parts):
-            r = self._route_clean(part, False)
-            if (r.kind != ACTION or r.confidence < self.threshold) and i > 0:
-                # "open spotify and youtube": borrow the verb from the previous part
-                verb = re.match(r"^(open|launch|start|close|quit|go to|minimi[sz]e|maximi[sz]e)\b", parts[i - 1])
-                if verb:
-                    r = self._route_clean(f"{verb.group(0)} {part}", False)
-            if r.kind != ACTION or r.confidence < self.threshold or r.intent in ("undo", "sequence"):
+        last_verb = None
+        for part in parts:
+            got = self._part(part, last_verb)
+            if got is None:
+                if len(parts) >= 2 or steps:
+                    return _handoff("part not understood", unknown=part)
                 return None
-            steps.append(r)
+            steps += got
+            verb = BORROWABLE.match(part)
+            if verb:
+                last_verb = verb.group(0)
+        steps = fuse_steps(steps)
+        if len(steps) > MAX_STEPS:
+            return _handoff("too many steps")
+        if len(steps) == 1:                      # "go to youtube and search for X" is one thing
+            return steps[0]
         # "minimise it and put it on the left" means un-maximise, not hide it
         for i, st in enumerate(steps[:-1]):
             nxt = steps[i + 1]
@@ -246,6 +260,30 @@ class Router:
                 st.slots["state"] = "restore"
         return _act("sequence", min(s.confidence for s in steps),
                     steps=[{"intent": s.intent, "slots": s.slots} for s in steps])
+
+    def _part(self, part: str, last_verb: str | None) -> list[RouteResult] | None:
+        """One part of a sequence -> its steps, or None if it isn't understood."""
+        r = self._route_clean(part, False)
+        if self._ok(r):
+            return flatten(r)
+        if last_verb and not BORROWABLE.match(part):
+            # "open spotify, discord and steam" / "snap chrome left and spotify right"
+            r = self._route_clean(f"{last_verb} {part}", False)
+            if self._ok(r):
+                return flatten(r)
+        # no "and" between commands ("open spotify play lofi snap it left"): split before each verb
+        cuts = [m.start() for m in VERB_SPLIT.finditer(part)]
+        best: list[RouteResult] | None = None
+        for n in range(1, 2 ** len(cuts)):            # every way to cut; the most pieces that all work wins
+            chosen = [c for i, c in enumerate(cuts) if n >> i & 1]
+            bounds = [0, *chosen, len(part)]
+            pieces = [part[a:b].strip() for a, b in zip(bounds, bounds[1:])]
+            routed = [self._route_clean(p, False) for p in pieces]
+            if all(self._ok(x) for x in routed):
+                flat = [s for x in routed for s in flatten(x)]
+                if best is None or len(flat) > len(best):
+                    best = flat
+        return best
 
     # ------------------------------------------------------------------ helpers
     def _pick(self, targets: list[Target], what: str) -> RouteResult | Target:
@@ -436,6 +474,15 @@ class Router:
         return {"window": "app", "app": picked.app.name, "_score": picked.score}
 
     def _window_state(self, t: str):
+        m = _fm(r"(minimi[sz]e|hide) (everything|all( (the |my )?windows)?|all the (other )?windows|the (rest|others)|"
+                r"all the others|(all )?(the )?other windows|all others)( else)?"
+                r"( (but|except( for)?|apart from|other than|besides) (?P<what>.+?))?", t)
+        if m and (m["what"] or re.search(r"\b(else|other|others|rest)\b", t)):
+            target = self._window_target(m["what"])
+            if isinstance(target, RouteResult):
+                return target
+            score = target.pop("_score", 1.0)
+            return _act("window_state", score, state="minimise_others", **target)
         if _fm(r"show (the |my )?desktop|go to (the )?desktop|minimi[sz]e (everything|all( (the |my )?windows)?)|"
                r"hide (all|everything)( (the |my )?windows)?", t):
             return _act("window_state", state="show_desktop")
@@ -459,9 +506,23 @@ class Router:
         return None
 
     def _snap(self, t: str):
-        if _fm(r"split( the)? screen( (these|those|the|my)( last)? two( windows)?)?|split (these|those) two"
-               r"( windows)?|(put )?(these|those) two side by side|side by side", t):
+        if _fm(r"split( the)? screen( (these|those|the|my)( last)? two( windows)?)?( between (them|these|those)"
+               r"( two)?)?|split (these|those|them|the two)( two)?( windows)?|(put )?(these|those|them|the two)"
+               r"( two)? side by side|side by side|split( the screen)? between (them|these|those)( two)?", t):
             return _act("window_snap", mode="split")
+        m = (_fm(r"(open |put |show( me)? |bring up |split )?(?P<a>.+?) and (?P<b>.+?) side by side", t)
+             or _fm(r"split( the screen)? (between|with) (?P<a>.+?) and (?P<b>.+?)", t))
+        if m:
+            apps = [self._pick(resolve_target(m[k], self.catalog), "app") for k in ("a", "b")]
+            bad = next((a for a in apps if isinstance(a, RouteResult)), None)
+            if bad is not None:
+                return bad
+            if any(a.kind != "app" for a in apps):
+                return _handoff("can only split app windows")
+            return _act("sequence", min(a.score for a in apps), steps=[
+                {"intent": "open_app", "slots": {"app": apps[0].app.name}},
+                {"intent": "open_app", "slots": {"app": apps[1].app.name}},
+                {"intent": "window_snap", "slots": {"mode": "split"}}])
         pos = (r"(?P<pos>(top|bottom|upper|lower) (left|right)|left|right|top|bottom)"
                r"(?P<part> half| side| corner| quarter| part)?( of the screen)?")
         m = (_fm(rf"snap( {THIS})?( to| into| in| on)?( the)? {pos}", t)
@@ -474,7 +535,13 @@ class Router:
             if prep == "to" and not m["part"] and p in ("left", "right") and not t.startswith("snap"):
                 return None
             return _act("window_snap", mode=p, window="active")
-        m = _fm(rf"snap (?P<app>.+?)( to| into)?( the)? {pos}", t)
+        m = (_fm(rf"snap (?P<app>.+?)( to| into| on)?( the)? {pos}", t)
+             or _fm(rf"(move|put|place|stick|send) (?P<app>.+?)( over)? (to|on|in|into|onto) the "
+                    rf"(?P<pos>(top|bottom|upper|lower) (left|right)|left|right|top|bottom)"
+                    rf"(?P<part> half| side| corner| quarter| part)( of the screen)?", t))
+        if m and _fm(THIS, m["app"]):
+            return _act("window_snap", mode=m["pos"].replace("upper", "top").replace("lower", "bottom")
+                        .replace(" ", "-"), window="active")
         if m:
             picked = self._pick(resolve_target(m["app"], self.catalog), "app")
             if isinstance(picked, RouteResult):
@@ -590,6 +657,28 @@ class Router:
                         "middle" if kind == "middle" else "left", double=kind == "double")
         return None
 
+    def _open_placed(self, t: str, target: str) -> RouteResult | None:
+        """'open chrome on my laptop screen' -> open, then move; 'open notepad on the left half' -> open, then snap."""
+        m = re.fullmatch(r"(?P<what>.+?) (on|onto|in|to) (?P<where>.+)", target)
+        if not m:
+            return None
+        where = m["where"].strip()
+        snap = re.fullmatch(r"(the )?(?P<pos>(top|bottom|upper|lower) (left|right)|left|right|top|bottom)"
+                            r" (half|side|corner|quarter|part)( of the screen)?", where)
+        if snap:
+            step = {"intent": "window_snap", "slots": {"mode": snap["pos"].replace("upper", "top")
+                                                       .replace("lower", "bottom").replace(" ", "-"),
+                                                       "window": "active"}}
+        else:
+            mon = self._monitor_ref(where)
+            if not mon:
+                return None
+            step = {"intent": "window_move", "slots": {"monitor": mon, "window": "active"}}
+        opened = self._open(t[: len(t) - len(target)] + m["what"])
+        if not self._ok(opened):
+            return None
+        return _act("sequence", opened.confidence, steps=[{"intent": opened.intent, "slots": opened.slots}, step])
+
     def _platform(self, phrase: str) -> tuple[str | None, float]:
         p = clean_name(phrase)
         p = NAME_ALIASES.get(p, p)
@@ -605,14 +694,14 @@ class Router:
             platform, score = self._platform(m["platform"])
             if platform is None:
                 return _handoff("unknown place to play from")
-            q = m["q"].strip()
+            q = _play_query(m["q"])
             if self._has_conditions(q):
                 return _handoff("extra conditions")
             return _act(f"play_{platform}", score, query=q)
 
         m = _fm(r"play (?P<q>.+)", t)
         if m:
-            q = m["q"].strip()
+            q = _play_query(m["q"])
             if self._has_conditions(q):
                 return _handoff("extra conditions")
             # no platform named: default music app (settings.apps.music) - decided by the executor
@@ -640,6 +729,9 @@ class Router:
         target = m["target"].strip()
         if re.search(r"\band\b", target) and not re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}\S*", target):
             return _handoff("more than one thing to open")
+        placed = self._open_placed(t, target)
+        if placed is not None:
+            return placed
         site_verbs = ("go to", "goto", "visit", "navigate to", "take me to")
         prefer = "site" if t.startswith(site_verbs) else "app"
         picked = self._pick(resolve_target(target, self.catalog, prefer=prefer), "app or site")
@@ -651,3 +743,89 @@ class Router:
             return _act("open_site", picked.score, url=picked.url, site=picked.key, title_hint="")
         return _act("open_site", picked.score, url=picked.site.url, site=picked.key,
                     title_hint=picked.site.title_hint)
+
+
+# ---------------------------------------------------------------------- sequences
+MAX_STEPS = 8
+
+# words that join steps ("…, then…", "…and after that…"); "and" alone is the weakest
+STEP_JOINERS = re.compile(r"(?:\s+(?:and then|and after that|after that|and afterwards|afterwards|and also|also|"
+                          r"and finally|finally|and lastly|lastly|followed by|then|and)(?=\s))+\s+")
+# where a command can start when nothing joins them ("open spotify play lofi")
+VERB_SPLIT = re.compile(r"(?<=\s)(?:open|launch|start|close|quit|play|pause|resume|snap|move|put|minimi[sz]e|"
+                        r"maximi[sz]e|restore|press|type|scroll|set|turn|mute|unmute|lock|take|search|go to|"
+                        r"switch to|bring up|next|skip)\b")
+# a later part may borrow these ("open spotify and discord", "snap chrome left and spotify right")
+BORROWABLE = re.compile(r"^(?:open|launch|start|close|quit|minimi[sz]e|maximi[sz]e|snap|move|put|go to|switch to)\b")
+TYPED = re.compile(r"(?:^|\s)(type( out| in)? .+)$")
+AFTER_TYPED = re.compile(r"\s+(?:and then|then|and)\s+(?=(?:press|hit|tap) )")
+
+
+def split_steps(t: str) -> list[str]:
+    """Split a cleaned utterance into parts. Text to type is kept whole ("type eggs and milk"),
+    except for a key press after it ("type git status and press enter")."""
+    typed = TYPED.search(t)
+    head, tail = (t[: typed.start()], typed.group(1)) if typed else (t, "")
+    parts = [p.strip() for p in STEP_JOINERS.split(" " + head.strip() + " ") if p.strip()] if head.strip() else []
+    if tail:
+        parts += [p.strip() for p in AFTER_TYPED.split(tail) if p.strip()]
+    return parts
+
+
+def flatten(r: RouteResult) -> list[RouteResult]:
+    if r.intent != "sequence":
+        return [r]
+    return [_act(s["intent"], r.confidence, **s["slots"]) for s in r.slots["steps"]]
+
+
+def _platform_of(step: RouteResult) -> str | None:
+    if step.intent == "open_app":
+        name = str(step.slots.get("app", "")).lower()
+        return "spotify" if "spotify" in name else "youtube" if "youtube" in name else None
+    if step.intent == "open_site" and step.slots.get("site") in ("youtube", "spotify"):
+        return step.slots["site"]
+    return None
+
+
+def fuse_steps(steps: list[RouteResult]) -> list[RouteResult]:
+    """Put back together what belongs together once split: 'open spotify' + 'play X' is playing X
+    on Spotify; 'go to youtube' + 'search for X' is a YouTube search."""
+    out: list[RouteResult] = []
+    for st in steps:
+        prev = out[-1] if out else None
+        where = _platform_of(prev) if prev else None
+        if where and st.intent == "play_default":
+            out[-1] = _act(f"play_{where}", min(prev.confidence, st.confidence), query=st.slots["query"])
+            continue
+        if where == "youtube" and st.intent == "quick_search":
+            from urllib.parse import quote_plus
+            q = st.slots["query"]
+            out[-1] = _act("open_site", min(prev.confidence, st.confidence),
+                           url="https://www.youtube.com/results?search_query=" + quote_plus(q),
+                           site="youtube", title_hint="YouTube")
+            continue
+        out.append(st)
+    return out
+
+
+def _play_query(q: str) -> str:
+    q = q.strip()
+    return re.sub(r"^(some|a bit of|a little|a few)\s+(?=\S)", "", q) or q
+
+
+def _keep_typed_case(result: RouteResult, original: str) -> None:
+    """The router lower-cases what it reads; text to type keeps the capitals and punctuation said."""
+    steps = result.slots.get("steps") if result.intent == "sequence" else [
+        {"intent": result.intent, "slots": result.slots}]
+    for st in steps or []:
+        if st["intent"] == "input" and st["slots"].get("action") == "type":
+            words = re.findall(r"[\w'%#+/:.-]+", st["slots"]["text"])
+            if not words:
+                continue
+            pattern = r"\W*".join(re.escape(w) for w in words)
+            m = re.search(pattern, original, re.I)
+            if m:
+                end = m.end()
+                # keep closing punctuation that ends the sentence they dictated ("…milk.")
+                tail = re.match(r"[.!?]+", original[end:])
+                st["slots"]["text"] = original[m.start(): end + (tail.end() if tail else 0)]

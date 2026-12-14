@@ -96,7 +96,7 @@ def test_play_spotify(router, text, query):
 
 
 def test_play_without_platform_uses_default_music_app(router):
-    check(router, "play some jazz", "play_default", query="some jazz")
+    check(router, "play some jazz", "play_default", query="jazz")
 
 
 def test_play_with_extra_conditions_goes_to_claude(router):
@@ -477,3 +477,80 @@ def test_misheard_undo(router, text):
 ])
 def test_follow_up_openers(router, text, intent):
     assert router.route(text).intent == intent
+
+
+# ---- complex, multi-part commands: every part understood, in order, or nothing runs ----
+
+def steps_of(router, said):
+    r = router.route(said)
+    assert r.is_action, f"{said!r} was handed off: {r.reason} {r.slots}"
+    steps = r.slots["steps"] if r.intent == "sequence" else [{"intent": r.intent, "slots": r.slots}]
+    return [(s["intent"], s["slots"]) for s in steps]
+
+
+def intents(router, said):
+    return [i for i, _ in steps_of(router, said)]
+
+
+@pytest.mark.parametrize("said, expected", [
+    ("open spotify and play some lofi hip hop then snap it to the left", ["play_spotify", "window_snap"]),
+    ("put vs code on the left screen and chrome on the right screen", ["window_move", "window_move"]),
+    ("set the volume to thirty, open discord and minimise everything else",
+     ["media", "open_app", "window_state"]),
+    ("open notepad, maximise it and type hello world", ["open_app", "window_state", "input"]),
+    ("open excel then open word and split the screen between them", ["open_app", "open_app", "window_snap"]),
+    ("minimise discord, bring up steam and turn the volume up a bit", ["window_state", "open_app", "media"]),
+    ("open file explorer on my laptop screen and maximise it", ["open_app", "window_move", "window_state"]),
+    ("open chrome then go to youtube and play lofi hip hop", ["open_app", "play_youtube"]),
+    ("open spotify and discord and steam", ["open_app", "open_app", "open_app"]),
+    ("open spotify, then open chrome, then snap chrome left and spotify right",
+     ["open_app", "open_app", "window_snap", "window_snap"]),
+    ("first open spotify then play some jazz", ["play_spotify"]),
+    ("open spotify and after that play some jazz", ["play_spotify"]),
+    ("open spotify and also open discord", ["open_app", "open_app"]),
+    ("open spotify and play drake then turn it up to 80", ["play_spotify", "media"]),
+    ("open notepad and chrome side by side", ["open_app", "open_app", "window_snap"]),
+    ("pause the music, set a timer for 10 minutes and lock the screen", ["media", "timer", "system"]),
+    ("open terminal, type git status and press enter", ["open_app", "input", "input"]),
+    ("open spotify play lofi snap it left", ["play_spotify", "window_snap"]),
+    ("Open Spotify. Play some lofi. Snap it to the left.", ["play_spotify", "window_snap"]),
+    ("next song and turn it up", ["media", "media"]),
+    ("open the study layout and start a timer for twenty five minutes", ["layout", "timer"]),
+    ("open spotify, discord, steam, notepad, chrome, word, excel and teams", ["open_app"] * 8),
+])
+def test_complex_commands(router, said, expected):
+    assert intents(router, said) == expected
+
+
+def test_complex_command_slots(router):
+    s = steps_of(router, "put spotify on the right half and vs code on the left half")
+    assert s == [("window_snap", {"mode": "right", "window": "app", "app": "Spotify"}),
+                 ("window_snap", {"mode": "left", "window": "app", "app": "Visual Studio Code"})]
+    s = steps_of(router, "open file explorer on my laptop screen and maximise it")
+    assert s[1] == ("window_move", {"monitor": "alias:laptop", "window": "active"})
+    s = steps_of(router, "minimise everything except chrome")
+    assert s == [("window_state", {"state": "minimise_others", "window": "app", "app": "Google Chrome"})]
+    s = steps_of(router, "open youtube and search for cat videos")
+    assert s[0][1]["url"] == "https://www.youtube.com/results?search_query=cat+videos"
+
+
+def test_typed_text_stays_whole_and_keeps_its_case(router):
+    s = steps_of(router, "Open Notepad and type My shopping list is eggs, milk and Bread.")
+    assert s[-1] == ("input", {"action": "type", "text": "My shopping list is eggs, milk and Bread."})
+    s = steps_of(router, "type Hello World")
+    assert s[0][1]["text"] == "Hello World"
+
+
+def test_part_not_understood_names_the_part(router):
+    r = handoff(router, "open spotify, make me a sandwich and snap it left")
+    assert r.reason == "part not understood" and r.slots["unknown"] == "make me a sandwich"
+
+
+def test_too_many_steps_go_to_claude(router):
+    r = handoff(router, "open spotify then open discord then open steam then open notepad then open chrome "
+                        "then open word then open excel then open teams then open edge")
+    assert r.reason == "too many steps"
+
+
+def test_minimise_everything_still_shows_the_desktop(router):
+    check(router, "minimise everything", "window_state", state="show_desktop")

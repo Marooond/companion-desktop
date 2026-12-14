@@ -366,6 +366,8 @@ class Actions:
         if not wins:
             return failed(err)
         win = wins[0]
+        if state == "minimise_others":
+            return self._minimise_others(win)
         placement = self.p.get_placement(win)
         if not self.p.set_window_state(win, state):
             return failed(f"Couldn't {state} {self._label(win)}.")
@@ -374,6 +376,18 @@ class Actions:
         words = {"minimise": "Minimised", "maximise": "Maximised", "restore": "Restored"}
         return done(f"{words.get(state, state)} {label}.",
                     undo=UndoStep(f"put {label} back", lambda: self._restore_placements([(win, placement)], label)))
+
+    def _minimise_others(self, keep: WindowInfo) -> Outcome:
+        """'…and minimise everything else': every other window down, this one in front."""
+        others = [w for w in self.p.recent_windows(60) if w.hwnd != keep.hwnd]
+        saved = [(w, self.p.get_placement(w)) for w in others]
+        down = [w for w in others if self.p.set_window_state(w, "minimise")]
+        self.p.focus(keep)
+        self.context_window = keep
+        label = self._label(keep)
+        return done(f"Minimised everything except {label}.", verified=len(down) == len(others),
+                    undo=UndoStep("bring the other windows back",
+                                  lambda: self._restore_placements(saved, "the other windows")))
 
     def do_close(self, window: str = "active", app: str | None = None) -> Outcome:
         wins, err = self._target(window, app)
