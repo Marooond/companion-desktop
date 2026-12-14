@@ -101,6 +101,9 @@ class Actions:
         self.timers = Timers(platform.notify, lambda label: self.on_event("timer", label))
         from .forms import FormService
         self.forms = FormService(platform, settings, lambda kind, data: self.on_event(kind, data))
+        from .pointer import Pointer
+        self.pointer = Pointer(platform, settings, lambda kind, data: self.on_event(kind, data),
+                               locked_window=self.forms.locked_window)
         from ..research.cards import ResearchCards, domain_of
         self.research = ResearchCards(settings, lambda kind, data: self.on_event(kind, data),
                                       open_url=lambda url: self.do_open_site(url, domain_of(url)))
@@ -473,6 +476,16 @@ class Actions:
             ok = self.p.scroll(kw["direction"], kw.get("amount", 5), win)
             return done("Scrolled.", verified=False) if ok else failed("Couldn't scroll.")
         return failed(f"Unknown input action {action}.")
+
+    # ------------------------------------------------------------------ pointing by description
+    def do_point(self, target: dict, action: str = "click", button: str = "left", double: bool = False) -> Outcome:
+        """"click the third one", "the cheapest one", "no, the one before it": read the screen, count
+        in code, ring it, then act. Risky clicks are refused inside the pointer."""
+        if action == "hover":
+            return self.pointer.hover(target)
+        if action == "highlight":
+            return self.pointer.highlight(target)
+        return self.pointer.click(target, button, double)
 
     # ------------------------------------------------------------------ web forms
     def do_fill_form(self) -> Outcome:

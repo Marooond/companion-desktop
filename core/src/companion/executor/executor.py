@@ -102,7 +102,13 @@ class Executor:
         from ..brain.claude import BrainContext
         return BrainContext(platform=self.platform, run_step=self._run_step, last_actions=list(self.recent),
                             on_speak=on_speak or (lambda text: None), vault_keys=extra.get("vault_keys", []),
-                            default_browser=extra.get("default_browser"))
+                            default_browser=extra.get("default_browser"), pointer=self._pointer_context())
+
+    def _pointer_context(self) -> str:
+        try:
+            return self.actions.pointer.context()
+        except Exception:
+            return ""
 
     def _plan_tools(self):
         from ..brain.tools import PlanTools
