@@ -41,6 +41,19 @@ def _deep_merge(base: dict, over: dict) -> dict:
     return out
 
 
+def _overrides(defaults: dict, data: dict) -> dict:
+    """Only what differs from the defaults, so a later change to a default still reaches you."""
+    out: dict = {}
+    for k, v in data.items():
+        if isinstance(v, dict) and isinstance(defaults.get(k), dict):
+            sub = _overrides(defaults[k], v)
+            if sub:
+                out[k] = sub
+        elif k not in defaults or defaults[k] != v:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
 class Settings:
     def __init__(self, path: Path | None = None, defaults_path: Path | None = None):
         self.path = path or settings_file()
@@ -52,6 +65,7 @@ class Settings:
     def reload(self) -> None:
         with self._lock:
             defaults = json.loads(self._defaults_path.read_text(encoding="utf-8"))
+            self._defaults = defaults
             user = {}
             if self.path.exists():
                 try:
@@ -91,5 +105,5 @@ class Settings:
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+        tmp.write_text(json.dumps(_overrides(self._defaults, self.data), indent=2), encoding="utf-8")
         os.replace(tmp, self.path)
