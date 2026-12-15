@@ -61,3 +61,12 @@ test('dotted lookups', () => {
   assert.strictEqual(M.get({ orb: { state_colours: { done: '#45F29A' } } }, 'orb.state_colours.done'), '#45F29A');
   assert.strictEqual(M.get({}, 'orb.style'), undefined);
 });
+
+test('the browser helper status says what to do next', () => {
+  assert.deepStrictEqual(M.helperStatus({ installed: true, connected: ['Edge', 'Chrome'] }),
+    { text: 'Connected in Edge and Chrome.', kind: 'ok', step: 'done' });
+  assert.strictEqual(M.helperStatus({ installed: true, connected: [] }).step, 'load');
+  assert.strictEqual(M.helperStatus({ installed: false, built: false, connected: [] }).step, 'build');
+  assert.strictEqual(M.helperStatus({ installed: false, built: true, connected: [] }).step, 'setup');
+  assert.strictEqual(M.helperStatus(null).step, 'setup');
+});

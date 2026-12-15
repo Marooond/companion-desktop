@@ -103,12 +103,24 @@
     return String(key).split('.').reduce(function (n, k) { return n && typeof n === 'object' ? n[k] : undefined; }, obj);
   }
 
+  // ------------------------------------------------------------------ the browser helper
+  /* What Settings › Apps says about the browser helper: { text, kind, step } where step is
+   * 'build' (not built), 'setup' (not set up), 'load' (set up, extension not loaded yet) or 'done'. */
+  function helperStatus(st) {
+    st = st || {};
+    var on = st.connected || [];
+    if (on.length) return { text: 'Connected in ' + on.join(' and ') + '.', kind: 'ok', step: 'done' };
+    if (st.installed) return { text: 'Set up. Waiting for the extension to be loaded in your browser.', kind: 'warn', step: 'load' };
+    if (st.built === false) return { text: 'Not built yet: run npm run build in the shell folder.', kind: 'bad', step: 'build' };
+    return { text: 'Not set up. Browsing uses Windows’ accessibility interface, with less detail.', kind: '', step: 'setup' };
+  }
+
   function wizardSteps() { return SECTIONS.map(function (s) { return s.id; }); }
   function settingsSections() { return SECTIONS.filter(function (s) { return !s.wizardOnly; }); }
 
   var api = { SECTIONS: SECTIONS, comboFromKey: comboFromKey, luminance: luminance, closeInBrightness: closeInBrightness,
               isHex: isHex, meterPos: meterPos, get: get, wizardSteps: wizardSteps, settingsSections: settingsSections,
-              MIN_GAP: MIN_GAP };
+              MIN_GAP: MIN_GAP, helperStatus: helperStatus };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SettingsModel = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

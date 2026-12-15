@@ -20,12 +20,23 @@ def built(tmp_path):
     return exe
 
 
-def test_install_copies_and_makes_shortcuts(places, built):
-    out = install(places, built=built)
+def test_install_copies_and_makes_shortcuts(places, built, tmp_path):
+    host = tmp_path / "build" / "companion-browser-host.exe"
+    host.write_bytes(b"MZ host")
+    out = install(places, built=built, host=host)
     assert places.exe.read_bytes() == built.read_bytes()
     assert (places.app_dir / "WebView2Loader.dll").exists()      # it won't start without it
+    assert (places.app_dir / "companion-browser-host.exe").read_bytes() == b"MZ host"
     assert all(link.exists() for link in places.shortcuts())
-    assert len(out) == 3
+    assert len(out) == 4
+    uninstall(places)
+    assert not places.app_dir.exists()
+
+
+def test_without_the_browser_helper_it_still_installs_and_says_so(places, built, tmp_path):
+    out = install(places, built=built, host=tmp_path / "nope.exe")
+    assert places.exe.exists()
+    assert any("browser helper isn't built" in line for line in out)
 
 
 def test_start_menu_only(places, built):

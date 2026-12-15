@@ -904,12 +904,66 @@
     var names = { google: 'Google', bing: 'Bing', duckduckgo: 'DuckDuckGo', brave: 'Brave Search', ecosia: 'Ecosia' };
     var browser = snap.meta.default_browser;
     append(page, card('Apps',
-      row('Browser', 'Links open in your Windows default browser. Change it in Windows Settings › Default apps.',
-        h('span', { class: 'status', text: browser || 'Not detected' })),
+      row('Browser', 'Sites, links and the browser helper use this. “Windows default” is ' + (browser || 'not detected') + '.',
+        seg('apps.browser', [['chrome', 'Chrome'], ['edge', 'Edge'], ['default', 'Windows default']])),
       row('Music', '“Play …” without naming an app uses this.', seg('apps.music', [['spotify', 'Spotify'], ['youtube', 'YouTube']])),
       row('Search with', null, select('apps.search_url', Object.keys(engines).map(function (k) { return [engines[k], names[k] || k]; })))));
+    append(page, helperCard());
     append(page, note('Email, calendar and password-manager connections come with the Claude update.'));
   };
+
+  /* The browser helper: an extension in your own Chrome or Edge that lets the assistant read and
+   * use pages exactly. The browser only lets you add it yourself, so this sets it up and says how. */
+  function helperCard() {
+    var status = h('span', { class: 'status', role: 'status' });
+    var steps = h('ol', { class: 'steps' });
+    var go = h('button', { class: 'btn primary', type: 'button', text: 'Set up' });
+    var rm = h('button', { class: 'btn', type: 'button', text: 'Remove' });
+    var wrap = card('Browser helper',
+      h('p', { class: 'note', text: 'Lets the assistant read and use pages in your own Chrome or Edge: exact product ' +
+        'details, tabs, scrolling and cookie banners. It only talks to the assistant on this PC. Without it, ' +
+        'browsing uses Windows’ accessibility interface, with less detail.' }),
+      h('div', { class: 'ctl helper' }, go, rm, status), steps);
+    var last = null;
+    function show(st) {
+      last = st;
+      var s = M.helperStatus(st);
+      setStatus(status, s.text, s.kind);
+      go.textContent = s.step === 'load' ? 'Open the extensions page again' : 'Set up';
+      go.hidden = s.step === 'done' || s.step === 'build';
+      rm.hidden = !st.installed;
+      steps.textContent = '';
+      if (s.step !== 'load') return;
+      var copy = h('button', { class: 'btn small', type: 'button', text: 'Copy' });
+      copy.onclick = function () {
+        navigator.clipboard.writeText(st.extension_dir).then(function () { toast('Copied.'); },
+          function () { toast('Couldn’t copy it. Select the folder name and copy it yourself.', true); });
+      };
+      append(steps, [
+        h('li', { text: 'In the extensions page that just opened, turn on Developer mode.' }),
+        h('li', {}, h('span', { text: 'Click Load unpacked and choose this folder: ' }),
+          h('code', { text: st.extension_dir }), copy),
+        h('li', { text: 'That’s all: this changes to Connected. Your browser may show a notice about developer-mode extensions; that’s expected.' })]);
+    }
+    function fail(err) { setStatus(status, err.message, 'bad'); go.disabled = false; rm.disabled = false; }
+    go.onclick = function () {
+      go.disabled = true;
+      setStatus(status, 'Setting up…', '');
+      rpc('browser_helper_install').then(function (st) { go.disabled = false; show(st); }).catch(fail);
+    };
+    rm.onclick = function () {
+      rm.disabled = true;
+      rpc('browser_helper_remove').then(function (st) {
+        rm.disabled = false; show(st);
+        toast('Removed. Remove the extension from your browser’s extensions page too.');
+      }).catch(fail);
+    };
+    on('browser_helper', function (ev) {
+      if (last) show(Object.assign({}, last, { connected: (ev.status || {}).connected || [] }));
+    });
+    rpc('browser_helper').then(show).catch(fail);
+    return wrap;
+  }
 
   SCREENS.research = function (page) {
     append(page, card('Research',

@@ -16,6 +16,8 @@ from .appinfo import APP_NAME
 REPO = Path(__file__).resolve().parents[3]
 BUILT_EXE = REPO / "shell" / "src-tauri" / "target" / "release" / "companion-shell.exe"
 RUNTIME_DLLS = ("WebView2Loader.dll",)    # loads Windows' built-in WebView2 (dynamic with the GNU toolchain)
+BROWSER_HOST = "companion-browser-host.exe"
+BUILT_HOST = REPO / "shell" / "browser-host" / "target" / "release" / BROWSER_HOST
 
 
 class InstallError(RuntimeError):
@@ -65,7 +67,8 @@ def _shortcut(link: Path, target: Path) -> None:
     s.Save()
 
 
-def install(places: Places | None = None, desktop: bool = True, built: Path = BUILT_EXE) -> list[str]:
+def install(places: Places | None = None, desktop: bool = True, built: Path = BUILT_EXE,
+            host: Path = BUILT_HOST) -> list[str]:
     places = places or default_places()
     if not built.exists():
         raise InstallError("The app isn't built yet. In the shell folder run `npm install` once, then "
@@ -80,6 +83,14 @@ def install(places: Places | None = None, desktop: bool = True, built: Path = BU
             raise InstallError(f"{dll} is missing from the build folder. Rebuild with `npm run build`.")
         shutil.copy2(src, places.app_dir / dll)
     done = [f"Installed {places.exe}"]
+    if host.exists():                  # the browser helper's host (Settings › Apps sets it up)
+        shutil.copy2(host, places.app_dir / BROWSER_HOST)
+        done.append(f"Installed {places.app_dir / BROWSER_HOST}")
+        from .browser.install import refresh_if_installed
+        refresh_if_installed()
+    else:
+        done.append("The browser helper isn't built (cargo build in shell/browser-host): browsing will use "
+                    "UI Automation only.")
     links = places.shortcuts() if desktop else places.shortcuts()[:1]
     for link in links:
         _shortcut(link, places.exe)
@@ -96,7 +107,9 @@ def uninstall(places: Places | None = None) -> list[str]:
         if link.exists():
             link.unlink()
             done.append(f"Removed {link}")
-    for f in [places.exe] + [places.app_dir / d for d in RUNTIME_DLLS]:
+    from .browser.install import remove as remove_helper
+    done += [line for line in remove_helper() if line != "Nothing to remove."]
+    for f in [places.exe, places.app_dir / BROWSER_HOST] + [places.app_dir / d for d in RUNTIME_DLLS]:
         if f.exists():
             f.unlink()
             done.append(f"Removed {f}")
