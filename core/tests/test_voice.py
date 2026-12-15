@@ -454,3 +454,12 @@ def test_eco_mode_keeps_speech_on_the_cpu(monkeypatch, tmp_path, isolated_app_da
     s = Settings()
     s.update({"performance.mode": "eco"}, source="settings_ui")
     assert stt.Transcriber(s, tmp_path).plan() == stt.PLANS["eco"]
+
+
+# ---------------------------------------------------------------- reply mode
+@pytest.mark.parametrize("mode, voice_in, typed", [("voice", True, False), ("text", False, False), ("both", True, False)])
+def test_reply_mode_decides_what_is_spoken(voice, mode, voice_in, typed):
+    voice.settings.update({"voice.reply": mode}, source="test")
+    assert voice.should_speak({"input_mode": "voice"}) is voice_in
+    assert voice.should_speak({"input_mode": "text"}) is typed          # typing gets a text reply
+

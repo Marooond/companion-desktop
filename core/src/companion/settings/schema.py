@@ -138,9 +138,8 @@ SCHEMA: dict[str, Validator] = {
     "voice.speed": _num(0.6, 1.6),
     "voice.pitch": _num(-4, 4, integer=True),
     "voice.volume": _num(0, 1),
-    "voice.speak_replies": _bool,
+    "voice.reply": _enum("voice", "text", "both"),
     "voice.always_speak": _bool,
-    "voice.text_only": _bool,
     "voice.follow_up_s": _num(0, 10, integer=True),
     # 5 · orb
     "orb.style": _enum(*STYLES),

@@ -46,6 +46,14 @@ def follow_up_allowed(route: RouteResult | None) -> bool:
     return not (route.intent == "media" and route.slots.get("action") in ("play", "next", "previous"))
 
 
+
+def reply_mode(settings) -> str:
+    """voice (speaks replies to what you said), text (never speaks) or both (speaks, and answers also go
+    on the card)."""
+    mode = str(settings.get("voice.reply") or "voice")
+    return mode if mode in ("voice", "text", "both") else "voice"
+
+
 class VoiceController:
     def __init__(self, companion, submit: Callable[[str, dict], None], *,
                  on_state: Callable[[str], None] = lambda s: None,
@@ -84,9 +92,8 @@ class VoiceController:
         self._stop_triggers()
 
     def _start_triggers(self) -> None:
-        """The push-to-talk shortcut and the wake word, as the settings say (none in text-only mode)."""
-        if self.settings.get("voice.text_only"):
-            return
+        """The push-to-talk shortcut and the wake word, as the settings say. Text reply mode only
+        changes the replies: you can still talk to it."""
         self._start_hotkey()
         ww = self.settings.get("assistant.wake_word") or {}
         if ww.get("enabled") and ww.get("model"):
@@ -97,7 +104,7 @@ class VoiceController:
             self.wake.start()
 
     def _start_hotkey(self) -> None:
-        if self.hotkey or self.hotkey_paused or self.settings.get("voice.text_only"):
+        if self.hotkey or self.hotkey_paused:
             return
         combo = self.settings.get("assistant.push_to_talk") or "Ctrl+Space"
         try:
@@ -255,7 +262,7 @@ class VoiceController:
 
     def should_speak(self, meta: dict) -> bool:
         voice = meta.get("input_mode") == "voice"
-        return bool(self.settings.get("voice.speak_replies", True) and (voice or self.settings.get("voice.always_speak")))
+        return reply_mode(self.settings) != "text" and bool(voice or self.settings.get("voice.always_speak"))
 
     def say(self, text: str, follow_up: bool = False, queued: bool = False) -> None:
         if not queued:

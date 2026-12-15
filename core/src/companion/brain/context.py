@@ -90,7 +90,7 @@ def build(platform, settings, *, request: str, meta: dict, last_actions: list[st
         "address_as": settings.get("personality.address_as") or "",
         "note": _clip(settings.get("personality.custom") or "", 300),
         "always_speak": bool(settings.get("voice.always_speak")),
-        "speak_replies": bool(settings.get("voice.speak_replies", True)),
+        "reply_mode": settings.get("voice.reply") or "voice",
     }
     prefs = {
         "music_app": settings.get("apps.music"),

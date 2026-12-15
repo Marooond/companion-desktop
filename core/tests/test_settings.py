@@ -61,3 +61,29 @@ def test_broken_file_is_kept_aside_and_defaults_used(files):
 
 def test_overrides_helper():
     assert _overrides({"a": {"b": 1, "c": 2}}, {"a": {"b": 1, "c": 3}, "new": [1]}) == {"a": {"c": 3}, "new": [1]}
+
+
+# ---------------------------------------------------------------- reply mode (voice.reply)
+@pytest.mark.parametrize("old, mode", [
+    ({"text_only": True}, "text"),
+    ({"speak_replies": False}, "text"),
+    ({"text_only": False, "speak_replies": True}, "voice"),
+    ({"text_only": False}, "voice"),
+])
+def test_older_voice_switches_become_the_reply_mode(tmp_path, old, mode):
+    from companion.settings.paths import defaults_file
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"voice": {**old, "speed": 1.2}}))
+    s = Settings(path, defaults_file())
+    assert s.get("voice.reply") == mode
+    saved = json.loads(path.read_text())["voice"]
+    assert "text_only" not in saved and "speak_replies" not in saved and saved["speed"] == 1.2
+    assert Settings(path, defaults_file()).get("voice.reply") == mode      # it survives a restart
+
+
+def test_reply_mode_is_voice_unless_changed_and_only_takes_known_modes():
+    from companion.settings.schema import validate
+    assert Settings().get("voice.reply") == "voice"
+    assert validate({"voice.reply": "both"}, lambda k: None) == {"voice.reply": "both"}
+    with pytest.raises(Exception):
+        validate({"voice.reply": "shout"}, lambda k: None)

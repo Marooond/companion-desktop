@@ -54,6 +54,20 @@ def _overrides(defaults: dict, data: dict) -> dict:
     return out
 
 
+def migrate(user: dict) -> bool:
+    """Bring an older settings.json up to date. Returns True if anything changed.
+    - voice.text_only and voice.speak_replies became voice.reply (voice, text or both): text-only, or
+      replies not spoken, is "text"."""
+    voice = user.get("voice")
+    if not isinstance(voice, dict) or not ({"text_only", "speak_replies"} & voice.keys()):
+        return False
+    text_only = voice.pop("text_only", False) is True
+    unspoken = voice.pop("speak_replies", True) is False
+    if (text_only or unspoken) and "reply" not in voice:
+        voice["reply"] = "text"
+    return True
+
+
 class Settings:
     def __init__(self, path: Path | None = None, defaults_path: Path | None = None):
         self.path = path or settings_file()
@@ -73,7 +87,10 @@ class Settings:
                 except json.JSONDecodeError:
                     # keep the broken file for the user to inspect; run on defaults
                     self.path.replace(self.path.with_suffix(".broken.json"))
+            changed = migrate(user)
             self.data = _deep_merge(defaults, user)
+            if changed:
+                self._save()
 
     def get(self, key: str, default: Any = None) -> Any:
         node: Any = self.data

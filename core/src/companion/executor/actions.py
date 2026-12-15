@@ -562,7 +562,7 @@ class Actions:
 
     # ------------------------------------------------------------------ settings by voice
     def do_persona_simple(self, key: str, value: Any = None, delta: float | None = None,
-                          colour_name: str | None = None) -> Outcome:
+                          colour_name: str | None = None, say: str | None = None) -> Outcome:
         old = self.settings.get(key)
         if delta is not None:
             value = round(_clamp((old or 1.0) + delta, 0.5, 2.0), 2)
@@ -570,7 +570,7 @@ class Actions:
             if value == old:
                 return done("That's as far as it goes.")
         else:
-            msg = f"Okay, I'm {colour_name} now." if colour_name else "Done."
+            msg = say or (f"Okay, I'm {colour_name} now." if colour_name else "Done.")
         self.settings.update({key: value}, source=SOURCE)
         self.on_event("settings", key)
         undo = UndoStep("change it back",

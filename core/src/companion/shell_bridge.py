@@ -43,11 +43,11 @@ SHAPES = {"media": "play", "play_youtube": "play", "play_spotify": "play", "play
           "quick_search": "search"}
 
 # settings the overlay needs to draw itself
-UI_KEYS = ("orb", "message_box", "performance.mode", "voice.speak_replies", "assistant.push_to_talk",
+UI_KEYS = ("orb", "message_box", "performance.mode", "voice.reply", "assistant.push_to_talk",
            "assistant.type_hotkey")
 
 # what the overlay may change by itself (a drag, a menu toggle). Everything else goes through Settings.
-OVERLAY_WRITABLE = ("orb.position", "orb.free_position", "voice.speak_replies")
+OVERLAY_WRITABLE = ("orb.position", "orb.free_position", "voice.reply")
 
 
 def shape_for(route: RouteResult) -> str:
@@ -342,7 +342,7 @@ class Bridge:
             if out is not None:
                 self.send({"ev": "outcome", "status": out.status, "message": out.message, "verified": out.verified,
                            "intent": "review", "chat": False, "display": out.detail, "input_mode": "text"})
-                if self.voice and self.c.settings.get("voice.speak_replies"):
+                if self.voice and self.c.settings.get("voice.reply") != "text":
                     self.voice.say(out.message)
         elif kind == "error":
             self.send({"ev": "error", "text": "Something went wrong running that. It's been logged."})

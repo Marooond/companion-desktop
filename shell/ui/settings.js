@@ -338,10 +338,8 @@
       row('Talk', 'Press it, then speak. Press again to cancel.', h('div', { class: 'ctl' }, talkStatus, hotkey('assistant.push_to_talk', talkStatus))),
       row('Type', 'Opens the typing popup on the screen you’re using.', h('div', { class: 'ctl' }, typeStatus, hotkey('assistant.type_hotkey', typeStatus)))));
 
-    if (!snap.meta.voice_available || val('voice.text_only')) {
-      append(page, card('Wake word', note(val('voice.text_only')
-        ? 'Text-only mode is on (Voice screen), so nothing is listening.'
-        : 'Voice isn’t available on this PC, so the wake word is off. The typing shortcut still works.')));
+    if (!snap.meta.voice_available) {
+      append(page, card('Wake word', note('Voice isn’t available on this PC, so the wake word is off. The typing shortcut still works.')));
       return;
     }
     var phrases = snap.meta.wake_models.map(function (m) { return [m.id, '“' + m.label + '”']; });
@@ -566,12 +564,13 @@
     if (String(val('voice.tts_voice')).indexOf('cbx:') === 0) {
       append(page, note('Speed and pitch don’t change the Scottish and Irish voices; volume does.'));
     }
-    append(page, card('When to speak',
-      row('Speak replies', 'Answers out loud when you talked to it.', toggle('voice.speak_replies')),
-      row('Also when I type', 'Speaks replies to typed commands too.', toggle('voice.always_speak')),
+    append(page, card('Replies',
+      row('Reply with', 'Voice: speaks when you talked to it. Text: never speaks; replies show on screen. ' +
+          'Both: speaks a short line and puts the answer on a card. Also by voice: “just text me”, “talk to me again”.',
+        seg('voice.reply', [['voice', 'Voice'], ['text', 'Text'], ['both', 'Both']])),
+      row('Also when I type', 'Speaks replies to typed commands too (not in Text).', toggle('voice.always_speak')),
       row('Keep listening after a reply', 'For a quick follow-up without the shortcut. 0 turns it off.',
-        slider('voice.follow_up_s', 0, 10, 1, function (v) { return v ? v + ' s' : 'Off'; })),
-      row('Text only', 'No listening and no speaking at all; just type.', toggle('voice.text_only'))));
+        slider('voice.follow_up_s', 0, 10, 1, function (v) { return v ? v + ' s' : 'Off'; }))));
   };
 
   var STYLE_INFO = {

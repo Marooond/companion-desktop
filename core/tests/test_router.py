@@ -618,3 +618,22 @@ def test_pointing_doesnt_take_over_other_commands(router, text):
 
 def test_pointing_and_then_asking_about_it_goes_to_claude(router):
     assert router.route("click the second row third one and tell me about it").kind == "handoff"
+
+
+# ---------------------------------------------------------------- reply mode by voice
+@pytest.mark.parametrize("said, mode", [
+    ("just text me", "text"), ("Just text me from now on.", "text"), ("text me instead", "text"),
+    ("go quiet", "text"), ("text only", "text"), ("don't talk to me anymore", "text"),
+    ("talk to me again", "voice"), ("you can talk again", "voice"), ("use your voice again", "voice"),
+    ("text and voice", "both"), ("voice and text please", "both"), ("use both", "both"),
+])
+def test_reply_mode_by_voice_runs_locally(router, said, mode):
+    r = router.route(said)
+    assert r.kind == "action" and r.intent == "persona_simple"
+    assert r.slots["key"] == "voice.reply" and r.slots["value"] == mode
+
+
+@pytest.mark.parametrize("said", ["text mum", "text me the address", "send a text to dad"])
+def test_texting_someone_is_still_a_message_for_claude(router, said):
+    r = router.route(said)
+    assert r.kind == "handoff" and r.reason == "sensitive request"

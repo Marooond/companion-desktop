@@ -83,7 +83,7 @@ class Speaker:
     def speak(self, text: str) -> None:
         """Say it (replacing anything still queued). Returns immediately."""
         text = speakable(text)
-        if not text or self.settings.get("voice.text_only"):
+        if not text or self.settings.get("voice.reply") == "text":     # text reply mode: never speaks
             return
         self.stop()
         self._done.clear()

@@ -22,7 +22,7 @@ from .settings.store import LOCKED_PREFIXES
 from .vault import FIELDS, Vault, VaultError
 
 # changing any of these restarts the shortcut / wake word listeners
-VOICE_TRIGGER_KEYS = ("assistant.push_to_talk", "assistant.wake_word.", "voice.input_device", "voice.text_only")
+VOICE_TRIGGER_KEYS = ("assistant.push_to_talk", "assistant.wake_word.", "voice.input_device")
 WAKE_LABELS = {"hey_jarvis": "Hey Jarvis", "hey_mycroft": "Hey Mycroft", "hey_rhasspy": "Hey Rhasspy",
                "alexa": "Alexa"}
 BROWSERS = {"chromehtml": "Google Chrome", "msedgehtm": "Microsoft Edge", "firefoxurl": "Firefox",

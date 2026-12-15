@@ -127,7 +127,7 @@ def test_ui_settings_only_has_ui_keys(isolated_app_data):
     from companion.settings import Settings
     s = ui_settings(Settings())
     assert set(s) == {"orb", "message_box", "performance", "voice", "assistant"}
-    assert set(s["voice"]) == {"speak_replies"}
+    assert set(s["voice"]) == {"reply"}
 
 
 def test_core_process_speaks_only_protocol_on_stdout(tmp_path):

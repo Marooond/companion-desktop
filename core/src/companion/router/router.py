@@ -276,6 +276,9 @@ class Router:
         if FILL_FORM.fullmatch(t) and FILL_OBJECT.search(t):
             # filling is local and sends nothing: the Review card stands between it and the site
             return _act("fill_form")
+        mode = _reply_mode(t)          # "text me from now on" is about how I reply, not a message to send
+        if mode:
+            return _act("persona_simple", key="voice.reply", value=mode, say=REPLY_SAID[mode])
         if SENSITIVE_START.search(t) or SENSITIVE_ANYWHERE.search(t):
             # "send this to my other screen" is a window move, not a message
             moved = self._move(t) if t.startswith("send ") and not SENSITIVE_ANYWHERE.search(t) else None
@@ -999,6 +1002,28 @@ def fuse_steps(steps: list[RouteResult]) -> list[RouteResult]:
 def _play_query(q: str) -> str:
     q = q.strip()
     return re.sub(r"^(some|a bit of|a little|a few)\s+(?=\S)", "", q) or q
+
+
+# Reply mode by voice (SPEC Part E §4): "just text me", "go quiet", "talk to me again", "text and voice".
+_FROM_NOW = r"( (from now on|for now|instead|again|please|only|then))*"
+REPLY_PHRASES = (
+    ("both", r"((reply|answer|respond) (with|in) )?(both|(text|type|write) and (voice|talk|speak|speech)|"
+             r"(voice|talk|speak|speech) and (text|type|write|cards?))( (please|from now on))*|use both|both please"),
+    ("text", r"(just |only )?(text|type|write) (to )?me" + _FROM_NOW + r"|text only( mode)?|text mode|go quiet" + _FROM_NOW
+             + r"|(be|stay|keep) quiet from now on|(don't|do not|stop) (talk|speak)(ing)? (to me )?"
+               r"(any ?more|from now on)|no more (talking|speaking|voice)|(reply|answer|respond) (with|in|by) text" + _FROM_NOW),
+    ("voice", r"(you can )?(talk|speak) to me( again)?" + _FROM_NOW + r"|(you can )?(talk|speak) again|start (talking|speaking) again"
+              r"|use (your )?voice( again)?|voice mode|(reply|answer|respond) (with|by|in) voice" + _FROM_NOW),
+)
+REPLY_SAID = {"text": "Okay, I'll text you from now on.", "voice": "Okay, talking again.",
+              "both": "Okay, I'll talk and put the answers on a card."}
+
+
+def _reply_mode(t: str) -> str | None:
+    for mode, pattern in REPLY_PHRASES:
+        if _fm(pattern, t):
+            return mode
+    return None
 
 
 def _keep_typed_case(result: RouteResult, original: str) -> None:

@@ -18,7 +18,7 @@
            free_position: null, opacity: 0.95, animation: 'full', shape_shift: true },
     message_box: { style: 'glass', font: 'Inter', font_size: 14, radius: 14, max_width: 380, auto_hide_s: 6, theme: 'system' },
     performance: { mode: 'balanced' },
-    voice: { speak_replies: true },
+    voice: { reply: 'voice' },
     assistant: { push_to_talk: 'Ctrl+Space', type_hotkey: 'Alt+Shift+Space' }
   };
 
@@ -71,7 +71,7 @@
     document.body.dataset.style = mb.style;
     document.body.dataset.anchor = mb.anchor || 'beside-orb';
     $('orb-canvas').style.opacity = o.opacity;
-    $('menu-speak').setAttribute('aria-checked', String(!!settings.voice.speak_replies));
+    $('menu-speak').setAttribute('aria-checked', String(settings.voice.reply !== 'text'));
     $('kbd-talk').textContent = settings.assistant.push_to_talk || '';
     $('kbd-type').textContent = settings.assistant.type_hotkey || '';
 
@@ -263,7 +263,7 @@
     if (act === 'type') openLauncher();
     else if (act === 'talk') send({ cmd: 'talk' });
     else if (act === 'undo') send({ cmd: 'undo' });
-    else if (act === 'speak') send({ cmd: 'set', changes: { 'voice.speak_replies': !settings.voice.speak_replies } });
+    else if (act === 'speak') send({ cmd: 'set', changes: { 'voice.reply': settings.voice.reply === 'text' ? 'voice' : 'text' } });
     else if (act === 'corner') send({ cmd: 'set', changes: { 'orb.position': 'bottom-right' } });
     else if (act === 'settings') invoke('settings_open', { wizard: false });
     else if (act === 'hide') invoke('set_hidden', { hidden: true });

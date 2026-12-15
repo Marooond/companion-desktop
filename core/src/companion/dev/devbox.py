@@ -61,7 +61,7 @@ class DevBox:
         opts.pack(fill="x", padx=10)
         self.dry = tk.BooleanVar(value=False)
         self.ontop = tk.BooleanVar(value=True)
-        self.speak = tk.BooleanVar(value=bool(companion.settings.get("voice.speak_replies", True)))
+        self.speak = tk.BooleanVar(value=companion.settings.get("voice.reply") != "text")
         for text, var, cmd in (("Dry run", self.dry, None), ("Stay on top", self.ontop, self._toggle_top),
                                ("Speak replies", self.speak, self._toggle_speak)):
             tk.Checkbutton(opts, text=text, variable=var, command=cmd, bg=BG, fg=DIM, selectcolor=BG,
@@ -124,7 +124,7 @@ class DevBox:
         self.root.attributes("-topmost", self.ontop.get())
 
     def _toggle_speak(self):
-        self.c.settings.update({"voice.speak_replies": self.speak.get()}, source="settings_ui")
+        self.c.settings.update({"voice.reply": "voice" if self.speak.get() else "text"}, source="settings_ui")
 
     def _history_up(self, _e=None):
         if self.history:

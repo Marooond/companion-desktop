@@ -79,7 +79,7 @@ def test_values_are_checked_and_tidied():
 
 
 @pytest.mark.parametrize("key,value", [
-    ("orb.style", "sparkles"), ("orb.size_px", "big"), ("voice.speak_replies", "yes"),
+    ("orb.style", "sparkles"), ("orb.size_px", "big"), ("voice.reply", "loud"),
     ("orb.resting_colour", "cyan"), ("assistant.push_to_talk", "Space"), ("assistant.name", "x" * 41),
     ("apps.search_url", "https://evil.example/?q={query}"), ("voice.tts_voice", "../../etc"),
     ("assistant.wake_word.model", "C:/nowhere/model.onnx"), ("orb.opacity", float("nan")),
@@ -222,7 +222,7 @@ def test_voice_controller_keeps_the_talk_shortcut_off_while_paused(monkeypatch):
 
     monkeypatch.setattr(ctl, "GlobalHotkey", FakeHotkey)
     vc = ctl.VoiceController.__new__(ctl.VoiceController)
-    vc.settings = {"assistant.push_to_talk": "Ctrl+Space", "voice.text_only": False}
+    vc.settings = {"assistant.push_to_talk": "Ctrl+Space"}
     vc.hotkey, vc.hotkey_paused, vc.on_notice = None, False, lambda m: None
     vc._start_hotkey()
     assert registered == ["Ctrl+Space"]
