@@ -1,0 +1,3 @@
+# The browser helper's manifest "key" is the extension's RSA *public* key (it fixes the extension ID);
+# it is meant to be published. No private key exists.
+browser-extension/manifest.json:generic-api-key:7

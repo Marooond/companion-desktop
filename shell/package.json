@@ -5,11 +5,12 @@
   "description": "Floating orb overlay for the Companion desktop assistant",
   "scripts": {
     "dev": "tauri dev",
-    "build": "tauri build --no-bundle",
+    "build": "tauri build --no-bundle && cargo build --release --manifest-path browser-host/Cargo.toml",
     "tauri": "tauri",
-    "test": "node --test ui/state.test.js ui/orb-engine.test.js ui/settings-model.test.js ui/review-model.test.js ui/research-model.test.js"
+    "test": "node --test ui/state.test.js ui/orb-engine.test.js ui/settings-model.test.js ui/review-model.test.js ui/research-model.test.js tests/browser-page.test.js"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.1"
+    "@tauri-apps/cli": "^2.13.1",
+    "jsdom": "^29.1.1"
   }
 }

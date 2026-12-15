@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Companion browser helper",
+  "short_name": "Companion",
+  "version": "0.1.0",
+  "description": "Lets the Companion desktop assistant read and use the pages you ask it about. It talks only to Companion on this PC.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3OVqq9nc90VHUCKDETmGSH5O7A7dsC9aquYldEl7TB6qUioaEId3CikhfohhI4lCLBqr2SyKxu01ZftS98mSxAMuxAfIaVCwJZbtF2lTQbR0VmBwHcc06dNc3J7p24RphN0yke12nXK/8ew83sllL1920nw/98eYJTGzc4qetiUEzKQy+iB/L/h3SrnXwq4ZnxvXI3qRud8uBFnWRWQeLT55Q+iPaYldE7oYXPt/f7q8MTqreKuCUGTJoaAmLn3r0j+DFR9UuujV5G89SieWkU2/6F8e5EQbIsgeg8dy7HQJhB1eLM7x1GIcxhgXIqpEKUOSXYQUxKUHIjqFCv2AMQIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["nativeMessaging", "tabs", "scripting", "sessions"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'" }
+}
