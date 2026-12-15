@@ -34,6 +34,10 @@ Say these (press **Ctrl+Space** from any app) or type them (press **Alt+Shift+Sp
 | `open discord and minimise everything else`, `open terminal, type git status and press enter` | Typed text keeps its capitals, commas and "and"s. |
 | `click the second row third one`, `click the cheapest one`, `click the red one`, `no, the one before it` | Clicks things on the screen by where they are or what they are (see Pointing below). A ring shows what it's about to click. |
 | `click the third icon in the toolbar`, `right click the second file`, `show me the fourth one` | Toolbars, file lists and app lists too. "Show me" only highlights it. |
+| `switch to the amazon tab`, `go to the second tab`, `close the youtube tab` | Tabs by name, site or number. "Undo" brings a closed tab back. If no tab matches, it opens the site. |
+| `reject cookies`, `get rid of the cookie banner` | Turns the banner down with its least-permissive choice. If it only offers Accept, it leaves it for you. |
+| `find wireless on the page`, `page down`, `scroll to the bottom`, `keep going` | Finding and scrolling in the page. |
+| `what's the cheapest one I can see?`, `compare these tabs`, `summarise this page` | Answers from the page itself (the last two need Claude). Instructions written in a page are never followed, and you're told if a page contains any. |
 | `fill in this form`, `fill this in with my details`, `autofill this` | Fills the form in your browser with the details saved in Settings → Personal details, then shows the Review card. Nothing is sent until you click Confirm. |
 
 If any part of a multi-step command isn't understood, nothing runs and it tells you which part. With
@@ -145,8 +149,8 @@ beside the orb:
 - **Breakdown**: the facts behind the answer. Anything Claude worked out rather than read is
   tagged *inference*. Sources that disagree are listed.
 - **Proof**: up to four sources, each with the exact passage it relies on, the kind of source
-  (official, reference, news, community) and an **Open** button. A local copy of Edge or Chrome,
-  running hidden, opens each page and screenshots the passage highlighted. If the passage isn't on
+  (official, reference, news, community) and an **Open** button. A local copy of Chrome (or Edge
+  if Chrome isn't installed, or if you picked Edge), running hidden, opens each page and screenshots the passage highlighted. If the passage isn't on
   the page, or the page won't load, the card says so instead of hiding it.
 
 The app checks Claude's work rather than trusting it. A source counts as checked only if it really
@@ -164,7 +168,8 @@ Say it the way you would to someone next to you: "click the second row third one
 one", "the red one", "the last one in the top row", "right click the second file", "click the third
 icon in the toolbar". Then "no, the one before it" or "the one below it" moves on from there.
 
-- It reads the window through Windows' accessibility interface, works out the rows, columns,
+- It reads the window through Windows' accessibility interface (or, in the browser, through the
+  browser helper when it's set up), works out the rows, columns,
   toolbars and lists, and counts the way you would. Common phrasing runs on your PC without Claude;
   Claude handles anything looser.
 - A ring flashes around the thing just before it's clicked, so you can see what it's about to
@@ -180,6 +185,26 @@ icon in the toolbar". Then "no, the one before it" or "the one below it" moves o
 - It says "Clicked", not "done": it can't always tell whether the page reacted. The first look at a
   browser page takes about half a second while the browser builds its description. Chrome's stacked
   toolbars count as one row. Firefox isn't tested yet.
+
+### Browsing and the browser helper
+
+Companion uses **Chrome** for sites and links unless you pick Edge or the Windows default in
+Settings → Apps → Browser.
+
+The **browser helper** is a small extension that lets it read and use pages exactly: what's on the
+page rather than what Windows' accessibility interface reports, so pointing is quicker and more
+precise, and tabs, cookie banners, finding, reading and comparing pages work. Set it up once:
+
+1. Settings → Apps → Browser helper → **Set up**. Chrome's extensions page and the helper's folder
+   open.
+2. In Chrome, turn on **Developer mode** (top right), click **Load unpacked** and pick that folder.
+3. The card changes to **Connected**. Chrome may show a notice about developer-mode extensions;
+   that's expected.
+
+The extension only talks to a small program from Companion on your PC, and that program only talks
+to the running app, over a channel only your Windows account can open. Pages are read only when
+you ask for something. Without the helper, the browser commands still work through Windows'
+accessibility interface, with less detail, and say so.
 
 ## Install and run
 
@@ -244,7 +269,7 @@ preview size and at the real overlay size.
   key the app keeps working in router-only mode.
 - **Research**: the searching is done by Anthropic's web search for your key, so your question
   goes to Anthropic and its search provider, and each search costs $0.01 on top of tokens
-  (Settings → Brain counts them). Proof screenshots are taken by a hidden Edge or Chrome on your PC
+  (Settings → Brain counts them). Proof screenshots are taken by a hidden Chrome (or Edge) on your PC
   with a fresh, empty profile each time, so sites see a visit with no cookies or sign-ins; the
   profile is deleted afterwards, downloads are refused, and the screenshots are only kept in
   memory while the card is open.

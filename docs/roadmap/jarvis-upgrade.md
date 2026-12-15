@@ -63,7 +63,7 @@ and reply modes; (d) agentic loop, with research mode on the card.
       next.
 - **Gate:** the owner says go before the next phase starts.
 
-Progress: (a) built, tested and reported (2026-12-14); waiting for the owner's go before (b).
+Progress: (a) built, tested and reported (2026-12-14). (b) browser control built, tested (live in Chrome 158) and reported (2026-12-15), with Chrome as the browser at the owner's request; waiting for the owner's go before (c).
 
 ### Step 5: finish
 - [ ] Final measurements against the Step 3 baseline.
