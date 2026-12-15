@@ -51,8 +51,10 @@ class Proof:
     error: str = ""                 # why there's no screenshot at all
 
 
-def find_browser() -> str | None:
-    for raw in BROWSERS:
+def find_browser(prefer: str = "chrome") -> str | None:
+    """Edge or Chrome for the hidden proof browser: the one chosen in Settings › Apps first."""
+    order = sorted(BROWSERS, key=lambda raw: 0 if (prefer != "edge") == ("chrome.exe" in raw.lower()) else 1)
+    for raw in order:
         path = Path(os.path.expandvars(raw))
         if path.is_file():
             return str(path)
@@ -310,11 +312,11 @@ class ProofBrowser:
         shutil.rmtree(self.profile, ignore_errors=True)
 
 
-def capture_all(sources: list[tuple[str, str]], on_done, browser_factory=ProofBrowser) -> None:
+def capture_all(sources: list[tuple[str, str]], on_done, browser_factory=ProofBrowser, prefer: str = "chrome") -> None:
     """Capture each (url, passage) in parallel tabs of one hidden browser, calling
     on_done(index, Proof) as each finishes. Never raises: failures arrive as Proof(error=...)."""
     try:
-        browser = browser_factory()
+        browser = ProofBrowser(find_browser(prefer)) if browser_factory is ProofBrowser else browser_factory()
     except Exception as exc:  # noqa: BLE001 - reported on the card
         for i in range(len(sources)):
             on_done(i, Proof(error=str(exc)))

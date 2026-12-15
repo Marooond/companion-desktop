@@ -35,6 +35,19 @@ class ServiceError(RuntimeError):
         self.key = key
 
 
+def used_browser(choice: str | None) -> str | None:
+    """The browser the assistant uses, by name: the one chosen in Settings › Apps if installed,
+    else Windows' default."""
+    try:
+        from .platform.windows.apps import chosen_browser
+        exe, path = chosen_browser(choice)
+    except Exception:
+        exe, path = "", ""
+    if path and exe in ("chrome.exe", "msedge.exe"):
+        return "Google Chrome" if exe == "chrome.exe" else "Microsoft Edge"
+    return default_browser()
+
+
 def default_browser() -> str | None:
     """The browser Windows opens links in (HKCU UserChoice), by name."""
     try:
@@ -422,6 +435,38 @@ class SettingsService:
         return {"stopped": True}
 
     # ---------------------------------------------------------------- the last screen
+    # ---------------------------------------------------------------- the browser helper
+    def rpc_browser_helper(self) -> dict:
+        from .browser import install as helper_install
+        st = helper_install.status()
+        st["connected"] = self.c.executor.actions.helper.status()["connected"]
+        st["built"] = helper_install.host_exe() is not None
+        return st
+
+    def rpc_browser_helper_install(self) -> dict:
+        """Register the helper for this user, then show the folder and the browser's extensions page."""
+        from .browser import install as helper_install
+        from .browser.helper import EXES
+        try:
+            helper_install.install()
+        except helper_install.HelperInstallError as exc:
+            raise ServiceError(str(exc)) from exc
+        try:
+            from .platform.windows.apps import chosen_browser
+            exe = chosen_browser(self.c.settings.get("apps.browser"))[0] or "chrome.exe"
+        except Exception:
+            exe = "chrome.exe"
+        kind = EXES.get(exe.lower(), "edge")
+        if kind not in helper_install.EXTENSIONS_PAGE:         # e.g. Firefox: use Chrome, else Edge
+            exe, kind = ("chrome.exe", "chrome") if helper_install.browser_path("chrome.exe") else ("msedge.exe", "edge")
+        helper_install.open_setup(helper_install.browser_path(exe), kind)
+        return self.rpc_browser_helper()
+
+    def rpc_browser_helper_remove(self) -> dict:
+        from .browser import install as helper_install
+        helper_install.remove()
+        return self.rpc_browser_helper()
+
     def rpc_try(self, text: str) -> dict:
         """'Try three sample commands': run one, exactly as if you'd typed it."""
         text = str(text or "").strip()[:200]

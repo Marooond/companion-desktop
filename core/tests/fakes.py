@@ -29,6 +29,8 @@ class FakePlatform(FormPlatformMixin):
         self.close_result = "closed"
         self._next = 100
         self.screen = None             # (raw elements, viewport) for screen_elements
+        self.page = None               # where a browser's page sits (page_rect)
+        self.client = None             # a window's client area (client_rect)
         self.under = None              # what element_at returns
         self.gone: set = set()         # refs whose elements have disappeared
         self.moved: dict = {}          # ref -> where it is now
@@ -241,6 +243,12 @@ class FakePlatform(FormPlatformMixin):
 
     def element_at(self, x, y):
         return self.under
+
+    def page_rect(self, win):
+        return self.page
+
+    def client_rect(self, win):
+        return self.client
 
     def pointer_move(self, x, y):
         self.calls.append(("move", x, y))

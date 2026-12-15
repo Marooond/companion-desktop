@@ -101,8 +101,8 @@ class Companion:
         except Exception:
             extra["vault_keys"] = []
         try:
-            from .settings_service import default_browser
-            extra["default_browser"] = default_browser()
+            from .settings_service import used_browser
+            extra["default_browser"] = used_browser(self.settings.get("apps.browser"))
         except Exception:
             pass
         return extra

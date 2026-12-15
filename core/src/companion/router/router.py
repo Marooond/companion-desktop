@@ -230,7 +230,7 @@ class Router:
         self.catalog = catalog or Catalog()
         self.threshold = threshold
         self._matchers: list[Callable[[str], RouteResult | None]] = [
-            self._undo, self._media, self._timer, self._screenshot, self._system, self._persona,
+            self._undo, self._browser, self._media, self._timer, self._screenshot, self._system, self._persona,
             self._layout, self._window_state, self._snap, self._move, self._close, self._point, self._input,
             self._play, self._search, self._open,
         ]
@@ -271,7 +271,8 @@ class Router:
         if not t:
             return _handoff("empty")
         if is_question:
-            return _handoff("question")
+            asked = self._point_question(t)          # "what's the cheapest one I can see?"
+            return asked if asked is not None else _handoff("question")
         if FILL_FORM.fullmatch(t) and FILL_OBJECT.search(t):
             # filling is local and sends nothing: the Review card stands between it and the site
             return _act("fill_form")
@@ -403,7 +404,61 @@ class Router:
             return _act("dismiss", reply="Glad that worked.")
         return None
 
+    def _browser(self, t: str):
+        """The page in front: cookies, finding, tabs by name, paging, and "keep going"."""
+        if _fm(r"(please )?(reject|decline|refuse|deny|turn down|say no to|get rid of|dismiss|close|block|"
+               r"no to|remove|deal with|sort out|handle) (all |the |these |those |any |this )?"
+               r"(cookies?|cookie (banner|popup|pop-up|pop up|notice|consent|thing|message|box|prompt|request)s?)"
+               r"( (banner|popup|pop up|notice|prompt|thing))?( (please|for me))?|no cookies( please)?", t):
+            return _act("browser", action="cookies")
+        m = (_fm(r"(find|search( for)?|look for|where('s| is)) (the (word|words|phrase|text) )?(?P<q>.+?) "
+                 r"(on|in) (this|the) (page|site|article|website|web page)", t)
+             or _fm(r"search (this|the) (page|site|article) for (?P<q>.+)", t))
+        if m:
+            return _act("browser", action="find", text=m["q"].strip("'\" "))
+        m = (_fm(r"(switch|go|change|flip|jump|take me|move) (back )?to (the |my )?(?P<what>.+?) tab", t)
+             or _fm(r"(open|show( me)?|bring up) (the |my )?(?P<what>.+?) tab( again)?", t))
+        if m and not re.fullmatch(r"(a )?new|(last |previously )?closed|last closed|other|next|previous", m["what"]):
+            what = m["what"]
+            n = ordinal(what)
+            if n is not None:
+                return _act("browser", action="switch", tab=str(n))
+            # "switch to the youtube tab" with no such tab open still gets you YouTube
+            site = next((x for x in resolve_target(what, self.catalog, prefer="site")[:1]
+                         if x.kind == "site" and x.score >= self.threshold), None)
+            extra = {"url": site.site.url, "site": site.key, "title_hint": site.site.title_hint} if site else {}
+            return _act("browser", action="switch", tab=what, **extra)
+        m = _fm(r"close (the |my )?(?P<what>.+?) tab", t)
+        if m and m["what"] not in ("this", "current", "that", "this current"):
+            n = ordinal(m["what"])
+            return _act("browser", action="close", tab=str(n) if n is not None else m["what"])
+        m = _fm(r"page (?P<dir>up|down)|(go |scroll )?(?P<dir2>up|down) (a|one) page|next page down", t)
+        if m:
+            return _act("browser", action="scroll", direction=m["dir"] or m["dir2"] or "down", amount="page")
+        m = _fm(r"(scroll |go |take me |jump )?(right |all the way )?(back )?(up |down )?to the (?P<end>top|bottom|end|start)"
+                r"( of (the|this) (page|site|article))?", t)
+        if m:
+            end = "top" if m["end"] in ("top", "start") else "bottom"
+            return _act("browser", action="scroll", direction="up" if end == "top" else "down", amount=end)
+        if _fm(r"(keep (going|scrolling|going down)|carry on( scrolling)?|go on|continue scrolling|"
+               r"scroll (some |a bit |a little )?(more|further)|(a (bit|little) )?more|further|"
+               r"(and )?again|once more|(a (bit|little) )?further( down)?)( please)?", t):
+            return _act("repeat_scroll")
+        return None
+
+    def _point_question(self, t: str):
+        """"what's the cheapest one I can see?" points at it (the ring) and says what it is."""
+        m = _fm(rf"(what's|what is|which('s| is)?( one)?( is)?|where's|where is|show me) the "
+                rf"(?P<pick>{'|'.join(PICKS)})( one| item| product| thing| result| deal)?"
+                r"( (that )?(i can see|on (the )?screen|here|of these|of them|of those|on (this|the) page|"
+                r"shown|showing|you can see))?", t)
+        if m:
+            return _act("point", target={"pick": PICKS[m["pick"]]}, action="highlight", answer=True)
+        return None
+
     def _media(self, t: str):
+        if t == "stop":                            # straight after scrolling, this means stop scrolling
+            return _act("media", action="pause", bare=True)
         if _fm(r"(pause|stop)( (the )?(music|song|video|playback|audio|track|it|this|that))?", t):
             return _act("media", action="pause")
         if _fm(r"(resume|unpause|continue|play)( (the )?(music|song|video|playback|audio|it|this))?"

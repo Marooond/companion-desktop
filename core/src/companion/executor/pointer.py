@@ -44,8 +44,9 @@ class Pointer:
     ring_ms = 600                     # how long the ring shows before acting (tests set 0)
 
     def __init__(self, platform: Any, settings: Settings, on_event: Callable[[str, Any], None],
-                 locked_window: Callable[[], int | None] = lambda: None):
+                 locked_window: Callable[[], int | None] = lambda: None, web: Any = None):
         self.p = platform
+        self.web = web                         # the browser helper's pages, when it's connected
         self.settings = settings
         self.on_event = on_event
         self.locked_window = locked_window
@@ -69,9 +70,13 @@ class Pointer:
         return win.process_name in BROWSERS
 
     def _read(self, win: WindowInfo) -> Snapshot:
-        raw, view = self.p.screen_elements(win)
+        got, source = None, "uia"
+        if self.web is not None and self.is_browser(win):
+            got = self.web.elements(win)          # the page itself, through the helper: exact and quick
+            source = "helper" if got is not None else "uia"
+        raw, view = got if got is not None else self.p.screen_elements(win)
         snap = layout.build(raw, view, hwnd=win.hwnd, title=win.title, app=win.app_name or win.process_name,
-                            browser=self.is_browser(win))
+                            browser=self.is_browser(win), source=source)
         self.snap, self.dirty = snap, False
         return snap
 
@@ -165,6 +170,16 @@ class Pointer:
         """Where it is now, after making sure it's still there and still visible."""
         if el.ref is None:
             return el.box
+        if self.web is not None and type(el.ref).__name__ == "WebRef":
+            box, covered = self.web.box(el.ref, scroll=True)     # scrolled into view first if it isn't
+            if box is None:
+                raise NoMatch(f"“{el.name[:50] or el.id}” isn't on the page any more.")
+            if covered:
+                raise NoMatch(f"{covered[0].upper() + covered[1:]} is in the way on the page. Close it first "
+                              f"(for a cookie banner, say “reject cookies”).")
+            if abs(box.top - el.box.top) > MOVED_PX:
+                self.dirty = True                 # it scrolled: the rest of the list moved too
+            return box
         box = self.p.element_box(el.ref)
         if box is None or box.width < 2 or box.height < 2:
             raise NoMatch(f"“{el.name[:50] or el.id}” isn't on screen any more.")

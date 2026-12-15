@@ -141,11 +141,13 @@ class ResearchCards:
     """The card on show (one at a time) and its proof screenshots."""
 
     def __init__(self, settings, on_event: Callable[[str, Any], None], open_url: Callable[[str], Outcome],
-                 capture: Callable = capture_all):
+                 capture: Callable | None = None):
         self.settings = settings
         self.on_event = on_event
         self.open_url = open_url
-        self.capture = capture
+        # proofs open in the browser chosen in Settings › Apps (Chrome unless changed)
+        self.capture = capture or (lambda sources, on_done: capture_all(
+            sources, on_done, prefer=settings.get("apps.browser") or "chrome"))
         self._lock = threading.Lock()
         self._card: Card | None = None
         self._ids = itertools.count(1)

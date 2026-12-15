@@ -74,7 +74,7 @@
     "site_aliases": {}
   },
   "apps": {
-    "browser": "default",
+    "browser": "chrome",
     "search_url": "https://www.google.com/search?q={query}",
     "music": "spotify"
   },

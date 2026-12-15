@@ -37,7 +37,8 @@ SERVER_SIDE = {"web.fetch": "web_fetch", "web.capture_proof": "the research card
                "web_fetch": "web_fetch"}
 
 # observation tools: their result goes back to Claude instead of being an action
-OBSERVE = frozenset({"screen.look", "browser.get_form"})
+OBSERVE = frozenset({"screen.look", "browser.get_form", "screen.elements", "screen.marks", "browser.tabs",
+                     "browser.read", "browser.facts", "browser.compare_tabs"})
 
 
 @dataclass
@@ -336,6 +337,55 @@ class PlanTools:
         if src is None or dst is None:
             raise BadArgs("needs 'from' and 'to' (ids, selectors or {x, y} points)")
         return self.a.pointer.drag(src, dst)
+
+    # ------------------------------------------------------------------ the browser (helper or UIA)
+    def t_browser_tabs(self, args: dict) -> StepResult:
+        out, text = self.a.pages.tabs()
+        return StepResult(out, observation=text)
+
+    def t_browser_switch_tab(self, args: dict) -> Outcome:
+        return self.a.pages.switch(_str(args, "tab"))
+
+    def t_browser_close_tab(self, args: dict) -> Outcome:
+        return self.a.pages.close(_str(args, "tab", required=False))
+
+    def t_browser_back(self, args: dict) -> Outcome:
+        return self.a.pages.navigate("back")
+
+    def t_browser_forward(self, args: dict) -> Outcome:
+        return self.a.pages.navigate("forward")
+
+    def t_browser_reload(self, args: dict) -> Outcome:
+        return self.a.pages.navigate("reload")
+
+    def t_browser_scroll(self, args: dict) -> Outcome:
+        direction = _choice(args, "direction", ("up", "down", "left", "right"), default="down")
+        amount = str(args.get("amount") or "page").strip().lower()
+        if amount not in ("bit", "page", "top", "bottom"):
+            n = _int(args, "amount", 1, 10)
+            amount = str(n) if n else "page"
+        return self.a.pages.scroll(direction, amount)
+
+    def t_browser_find(self, args: dict) -> Outcome:
+        return self.a.pages.find(_str(args, "text")[:100])
+
+    def t_browser_read(self, args: dict) -> StepResult:
+        out, text = self.a.pages.read(_int(args, "max", 500, 20000) or 6000)
+        return StepResult(out, observation=text)
+
+    def t_browser_facts(self, args: dict) -> StepResult:
+        out, text = self.a.pages.facts()
+        return StepResult(out, observation=text)
+
+    def t_browser_compare_tabs(self, args: dict) -> StepResult:
+        tabs = args.get("tabs")
+        if tabs is not None and not (isinstance(tabs, list) and all(isinstance(t, (str, int)) for t in tabs)):
+            raise BadArgs("'tabs' should be a list of tab ids such as [\"t1\", \"t3\"]")
+        out, text = self.a.pages.compare([str(t) for t in tabs] if tabs else None)
+        return StepResult(out, observation=text)
+
+    def t_browser_dismiss_cookies(self, args: dict) -> Outcome:
+        return self.a.pages.cookies()
 
     # ------------------------------------------------------------------ web forms
     def t_browser_get_form(self, args: dict) -> StepResult:

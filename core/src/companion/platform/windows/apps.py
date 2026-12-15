@@ -174,6 +174,32 @@ class AppIndex:
         return None
 
 
+BROWSER_CHOICES = {"chrome": "chrome.exe", "edge": "msedge.exe"}
+
+
+def app_path(exe: str) -> str:
+    """The full path of an installed program (Windows' App Paths list), or ''."""
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}") as k:
+                path = str(winreg.QueryValueEx(k, "")[0]).strip('"')
+            if path and os.path.isfile(path):
+                return path
+        except OSError:
+            continue
+    return ""
+
+
+def chosen_browser(choice: str | None) -> tuple[str, str]:
+    """(exe name, full path) of the browser Companion uses: the one picked in Settings › Apps
+    (Chrome by default) if it's installed, else Windows' default. The path is '' for the default."""
+    exe = BROWSER_CHOICES.get((choice or "").lower(), "")
+    path = app_path(exe) if exe else ""
+    if path:
+        return exe, path
+    return default_browser_exe(), ""
+
+
 def default_browser_exe() -> str:
     try:
         key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,

@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import time
 
 import win32gui
 
 from ..base import FlowResult, MediaState, WindowInfo
 from . import media, uia, win32
-from .apps import AppIndex, default_browser_exe
+from .apps import AppIndex, chosen_browser
 
 VIEWS = re.compile(r"\b(\d[\d,.]*\s*[KMB]?|no) views?\b", re.I)
 AD_WORDS = re.compile(r"\b(sponsored|promoted|ad)\b", re.I)
@@ -48,17 +49,21 @@ def wait_playing(app_hint: str, timeout: float = 8.0) -> MediaState | None:
 
 
 class Browser:
-    def __init__(self, apps: AppIndex):
+    def __init__(self, apps: AppIndex, choice=lambda: "chrome"):
         self.apps = apps
+        self.choice = choice            # Settings › Apps › Browser (Chrome unless changed)
 
     @property
     def exe(self) -> str:
-        return default_browser_exe()
+        return chosen_browser(self.choice())[0]
 
     def open_url(self, url: str, hint: str = "", timeout: float = 10.0) -> WindowInfo | None:
-        exe = self.exe
+        exe, path = chosen_browser(self.choice())
         before = {w.hwnd: w.title for w in win32.list_app_windows() if not exe or w.process_name == exe}
-        os.startfile(url)
+        if path:
+            subprocess.Popen([path, url])          # a new tab in that browser (or a new window if it's closed)
+        else:
+            os.startfile(url)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             time.sleep(0.2)

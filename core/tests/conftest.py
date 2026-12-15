@@ -38,6 +38,30 @@ class MemoryKeyring(KeyringBackend):
             raise PasswordDeleteError("not found")
 
 
+class MemoryRegistry:
+    def __init__(self):
+        self.keys: dict[str, str] = {}
+
+    def set(self, path, value):
+        self.keys[path] = value
+
+    def get(self, path):
+        return self.keys.get(path)
+
+    def delete(self, path):
+        return self.keys.pop(path, None) is not None
+
+
+@pytest.fixture(autouse=True)
+def isolated_local_data(tmp_path, monkeypatch):
+    """Tests never touch the real %LOCALAPPDATA% or the registry (the browser helper's set-up)."""
+    import companion.browser.install as helper_install
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    reg = MemoryRegistry()
+    monkeypatch.setattr(helper_install, "REG", reg)
+    return reg
+
+
 @pytest.fixture(autouse=True)
 def memory_keyring():
     previous = keyring.get_keyring()

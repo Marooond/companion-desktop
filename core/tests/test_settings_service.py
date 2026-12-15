@@ -401,3 +401,51 @@ def test_try_runs_a_sample_command(bridge):
 
 def test_unknown_request(bridge):
     assert rpc(bridge, "format_c_drive")["ok"] is False
+
+
+# ---------------------------------------------------------------------------- the browser helper
+
+def test_browser_helper_set_up_status_and_removal(bridge, tmp_path, monkeypatch, isolated_local_data):
+    import companion.browser.install as hi
+    host = tmp_path / "build" / "companion-browser-host.exe"
+    host.parent.mkdir(exist_ok=True)
+    host.write_bytes(b"MZ host")
+    monkeypatch.setattr(hi, "BUILT_HOST", host)
+    opened = []
+    monkeypatch.setattr(hi, "open_setup", lambda exe, kind: opened.append(kind))
+    monkeypatch.setattr(hi, "browser_path", lambda exe: "")
+    st = rpc(bridge, "browser_helper")["result"]
+    assert st["installed"] is False and st["built"] is True and st["connected"] == []
+    st = rpc(bridge, "browser_helper_install")["result"]
+    assert st["installed"] is True and set(st["registered"]) >= {"chrome", "edge"}
+    assert opened and opened[0] in hi.EXTENSIONS_PAGE
+    ext = hi.extension_dir()
+    assert (ext / "manifest.json").exists() and (ext / "page.js").exists()
+    man = hi.host_manifest(host)
+    assert man["allowed_origins"] == ["chrome-extension://nobdbpbigehahabefiejfdnndfajmpcm/"]
+    st = rpc(bridge, "browser_helper_remove")["result"]
+    assert st["installed"] is False and isolated_local_data.keys == {}
+    assert not ext.exists()
+
+
+def test_browser_helper_set_up_says_when_it_isnt_built(bridge, tmp_path, monkeypatch):
+    import companion.browser.install as hi
+    monkeypatch.setattr(hi, "BUILT_HOST", tmp_path / "nope.exe")
+    msg = rpc(bridge, "browser_helper_install")
+    assert msg["ok"] is False and "npm run build" in msg["error"]["message"]
+
+
+def test_the_extension_manifest_matches_the_host():
+    """The extension's fixed ID (from its public key) is the one the host and core accept."""
+    import base64
+    import hashlib
+    import json
+    from companion.browser.helper import ORIGIN
+    from companion.browser.install import SOURCE
+    manifest = json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8"))
+    der = base64.b64decode(manifest["key"])
+    ext_id = "".join("abcdefghijklmnop"[int(c, 16)] for c in hashlib.sha256(der).hexdigest()[:32])
+    assert ORIGIN == f"chrome-extension://{ext_id}/"
+    host_src = (SOURCE.parent / "shell" / "browser-host" / "src" / "main.rs").read_text(encoding="utf-8")
+    assert ORIGIN in host_src
+    assert set(manifest["permissions"]) == {"nativeMessaging", "tabs", "scripting", "sessions"}

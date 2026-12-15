@@ -184,6 +184,7 @@ SCHEMA: dict[str, Validator] = {
     "safety.admin_commands": _enum("off", "ask"),
     "safety.confirm_method": _enum("click", "hotkey"),
     # 12 · apps
+    "apps.browser": _enum("chrome", "edge", "default"),
     "apps.music": _enum("spotify", "youtube"),
     "apps.search_url": _search,
     # 13 · research

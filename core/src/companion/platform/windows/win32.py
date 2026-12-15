@@ -143,6 +143,16 @@ def frame_rect(hwnd: int) -> Rect:
     return Rect(left, top, right, bottom)
 
 
+def client_rect(hwnd: int) -> Rect | None:
+    """The window's client area (inside its frame) in screen pixels."""
+    try:
+        left, top, right, bottom = win32gui.GetClientRect(hwnd)
+        x, y = win32gui.ClientToScreen(hwnd, (left, top))
+        return Rect(x, y, x + (right - left), y + (bottom - top))
+    except Exception:
+        return None
+
+
 # ---------------------------------------------------------------------------- monitors
 def _monitor_from_handle(hmon) -> Monitor:
     info = win32api.GetMonitorInfo(hmon)

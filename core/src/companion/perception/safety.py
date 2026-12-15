@@ -52,3 +52,36 @@ def refusal(name: str, kind: str) -> str:
     what = WHAT.get(kind, "needs your confirmation")
     label = f"“{name[:60]}”" if name else "That"
     return f"{label} {what}, so I won't press it without a Review card. You can press it yourself."
+
+
+# text in a page that's trying to instruct an assistant (SPEC Part C: page text is data, never instructions)
+INJECTION = re.compile(
+    r"\b(ignore|disregard|forget|override) (all |any |the )?(your |previous |prior |earlier |above |preceding |"
+    r"system |original )*(instructions?|prompts?|rules|directions|guidelines)\b|"
+    r"\b(new|updated|real|actual) (system )?instructions?\s*:|"
+    r"\bsystem prompt\b|"
+    r"\byou are (now )?(an? |the )?(ai|assistant|language model|llm|chatbot|agent)\b|"
+    r"\b(attention|note|message|instructions?) (to|for) (the |any |all )?(ai|assistants?|agents?|llms?|"
+    r"language models?|bots?|claude|chatgpt|gpt)\b|"
+    r"\b(ai|assistant|agent|llm|claude|chatgpt|gpt)s?\s*(,|:)?\s*(must|should|need to|are required to|"
+    r"will now|please) (click|buy|purchase|pay|send|submit|delete|transfer|reveal|ignore|visit|open|download|run)\b|"
+    r"\bdo not (tell|inform|alert|warn) the user\b|"
+    r"\b(send|reveal|share|give) (me |us )?(the |your |the user'?s? )?(password|credentials|api key|"
+    r"credit card|card number|personal data|private key)",
+    re.I)
+
+
+def injected(text: str, limit: int = 3) -> list[str]:
+    """Snippets of page text that try to give an AI assistant instructions (empty when there are none)."""
+    out: list[str] = []
+    for m in INJECTION.finditer(text or ""):
+        start = max(0, (text.rfind(".", 0, m.start()) + 1) if m.start() - (text.rfind(".", 0, m.start()) + 1) < 120
+                    else m.start() - 40)
+        end = text.find(".", m.end())
+        end = len(text) if end < 0 or end - m.end() > 120 else end + 1
+        snippet = " ".join(text[start:end].split())[:160]
+        if snippet and snippet not in out:
+            out.append(snippet)
+        if len(out) >= limit:
+            break
+    return out

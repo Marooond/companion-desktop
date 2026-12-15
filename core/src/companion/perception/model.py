@@ -96,12 +96,14 @@ class Element:
         return [t for t in [self.name] + [p.name for p in self.parts] if t]
 
     def target(self) -> "Element":
-        """What to click for this item: itself if it's clickable, else its first link or button."""
+        """What to click for this item: itself if it's clickable, else its first link (which opens it),
+        else its first button. A tile's buttons are actions on it ("Add to basket"), not the item."""
         if self.role in ("link", "button", "tab", "menuitem", "checkbox", "radio", "input", "combobox", "mark"):
             return self
-        for p in self.parts:
-            if p.role in ("link", "button"):
-                return p
+        for role in ("link", "button"):
+            for p in self.parts:
+                if p.role == role:
+                    return p
         return self
 
     def short(self) -> str:

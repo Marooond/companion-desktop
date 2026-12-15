@@ -79,6 +79,7 @@ class Bridge:
         self.voice = None
         self._want_voice = voice
         self.type_hotkey = None
+        self.helper_server = None
         self.hotkeys_paused = False
         self._stopped = threading.Event()
         self._ready = False
@@ -91,6 +92,7 @@ class Bridge:
     def start(self) -> None:
         self.worker.start()
         self.worker.submit("load_apps")
+        self._start_browser_helper()
         if self._want_voice:
             self._start_voice()
         if self._want_voice:          # --no-voice also means no global hotkeys at all
@@ -108,10 +110,23 @@ class Bridge:
         if self.voice and self.voice.state != "idle":
             self.send({"ev": "state", "state": self.voice.state})
 
+    def _start_browser_helper(self) -> None:
+        """Listen for the browser helper (it connects when Chrome or Edge has the extension loaded)."""
+        serve = getattr(self.c.platform, "serve_browser_helper", None)
+        if serve is None:
+            return
+        try:
+            self.helper_server = serve(self.c.executor.actions.helper.attach)
+        except Exception as exc:          # browsing still works through UI Automation
+            print(f"browser helper pipe unavailable: {exc!r}", file=sys.stderr, flush=True)
+
     def shutdown(self) -> None:
         if self._stopped.is_set():
             return
         self._stopped.set()
+        if self.helper_server is not None:
+            self.helper_server.stop()
+            self.c.executor.actions.helper.close()
         if self.voice:
             self.voice.stop()
         if self.type_hotkey:
@@ -357,6 +372,9 @@ class Bridge:
             return
         if kind == "research_proof":                    # a screenshot is ready: only the card hears it
             self.send({"ev": "research_proof", "to": RESEARCH_WINDOW, **dict(data or {})})
+            return
+        if kind == "browser_helper":                    # a browser's helper connected or went away
+            self.send({"ev": "browser_helper", "to": "settings", "status": data})
             return
         if kind == "researching":
             self.send({"ev": "researching", "text": str(data or "")})

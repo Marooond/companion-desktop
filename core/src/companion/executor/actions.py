@@ -16,6 +16,27 @@ from .outcome import FAILED, NEEDS_ATTENTION, REFUSED, Outcome, UndoStep, done, 
 SOURCE = "router"
 
 
+STOP_AFTER_SCROLL_S = 20      # a bare "stop" this soon after a scroll means stop scrolling
+REPEAT_SCROLL_S = 60          # "keep going" this soon after a scroll repeats it
+
+
+def describe_pick(target: dict, el) -> str:
+    """"The cheapest one I can see is “…” at £15.00." for a question the router answered itself."""
+    pick = target.get("pick") if isinstance(target, dict) else None
+    words = {"cheapest": "The cheapest one I can see", "dearest": "The most expensive one I can see",
+             "best_rated": "The best rated one I can see", "most_reviews": "The one with the most reviews"}
+    name = (el.name or "").strip()
+    if not name:
+        name = next((p.name for p in el.parts if p.role == "link" and p.name), "")
+    name = name if len(name) <= 70 else name[:67].rstrip() + "…"
+    bits = []
+    if el.price_text:
+        bits.append(f"at {el.price_text}")
+    if el.rating is not None and pick in ("best_rated", "most_reviews"):
+        bits.append(f"rated {el.rating:g}" + (f" from {el.reviews:,} reviews" if el.reviews else ""))
+    return f"{words.get(pick, 'That one')} is “{name}”" + (" " + ", ".join(bits) if bits else "") + "."
+
+
 def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
@@ -101,13 +122,19 @@ class Actions:
         self.timers = Timers(platform.notify, lambda label: self.on_event("timer", label))
         from .forms import FormService
         self.forms = FormService(platform, settings, lambda kind, data: self.on_event(kind, data))
+        from ..browser.helper import BrowserHelper
+        from ..browser.pages import Pages
+        self.helper = BrowserHelper(on_change=lambda: self.on_event("browser_helper", self.helper.status()))
+        self.pages = Pages(self.helper, platform, lambda kind, data: self.on_event(kind, data))
         from .pointer import Pointer
         self.pointer = Pointer(platform, settings, lambda kind, data: self.on_event(kind, data),
-                               locked_window=self.forms.locked_window)
+                               locked_window=self.forms.locked_window, web=self.pages)
+        self.pages.pointer = self.pointer
         from ..research.cards import ResearchCards, domain_of
         self.research = ResearchCards(settings, lambda kind, data: self.on_event(kind, data),
                                       open_url=lambda url: self.do_open_site(url, domain_of(url)))
         self.context_window: WindowInfo | None = None   # "it" inside a sequence
+        self._last_scroll: tuple[float, str, str, Any] | None = None   # (when, how, direction, amount)
 
     # ------------------------------------------------------------------ dispatch
     def run(self, intent: str, slots: dict) -> Outcome:
@@ -205,7 +232,10 @@ class Actions:
         return done(f"Searching for {query}.", undo=undo)
 
     # ------------------------------------------------------------------ media
-    def do_media(self, action: str, level: int | None = None, delta: int | None = None) -> Outcome:
+    def do_media(self, action: str, level: int | None = None, delta: int | None = None, bare: bool = False) -> Outcome:
+        if bare and self._last_scroll is not None and time.monotonic() - self._last_scroll[0] < STOP_AFTER_SCROLL_S:
+            self._last_scroll = None              # "scroll down… keep going… stop": stop scrolling, not the music
+            return done("Okay.")
         if action in ("play", "pause", "next", "previous"):
             before = self.p.media_state()
             after = self.p.media_command(action)
@@ -474,18 +504,56 @@ class Actions:
                 f"Couldn't get {self._label(win)} in front to type.")
         if action == "scroll":
             ok = self.p.scroll(kw["direction"], kw.get("amount", 5), win)
+            if ok:
+                self._last_scroll = (time.monotonic(), "input", kw["direction"], kw.get("amount", 5))
+                self.pointer.dirty = True
             return done("Scrolled.", verified=False) if ok else failed("Couldn't scroll.")
         return failed(f"Unknown input action {action}.")
 
     # ------------------------------------------------------------------ pointing by description
-    def do_point(self, target: dict, action: str = "click", button: str = "left", double: bool = False) -> Outcome:
+    def do_point(self, target: dict, action: str = "click", button: str = "left", double: bool = False,
+                 answer: bool = False) -> Outcome:
         """"click the third one", "the cheapest one", "no, the one before it": read the screen, count
         in code, ring it, then act. Risky clicks are refused inside the pointer."""
         if action == "hover":
             return self.pointer.hover(target)
         if action == "highlight":
-            return self.pointer.highlight(target)
+            out = self.pointer.highlight(target)
+            if answer and out.ok and self.pointer.last is not None:
+                out.message = describe_pick(target, self.pointer.last.el)
+            return out
         return self.pointer.click(target, button, double)
+
+    # ------------------------------------------------------------------ the page in front
+    def do_browser(self, action: str, tab: str | None = None, text: str = "", direction: str = "down",
+                   amount: str = "page", url: str = "", site: str = "", title_hint: str = "") -> Outcome:
+        if action == "cookies":
+            return self.pages.cookies()
+        if action == "find":
+            return self.pages.find(text)
+        if action == "switch":
+            out = self.pages.switch(tab)
+            if not out.ok and url:                  # no such tab: open the site instead
+                return self.do_open_site(url, site, title_hint)
+            return out
+        if action == "close":
+            return self.pages.close(tab)
+        if action == "scroll":
+            out = self.pages.scroll(direction, amount)
+            if out.ok and amount not in ("top", "bottom"):
+                self._last_scroll = (time.monotonic(), "page", direction, amount)
+            return out
+        return failed(f"I don't know how to do that in a browser ({action}).")
+
+    def do_repeat_scroll(self) -> Outcome:
+        """"keep going" / "a bit more": the last scroll again, if there was one just now."""
+        last = self._last_scroll
+        if last is None or time.monotonic() - last[0] > REPEAT_SCROLL_S:
+            return failed("Keep going with what? Say “scroll down” first.")
+        _, how, direction, amount = last
+        if how == "page":
+            return self.do_browser("scroll", direction=direction, amount=amount)
+        return self.do_input("scroll", direction=direction, amount=amount)
 
     # ------------------------------------------------------------------ web forms
     def do_fill_form(self) -> Outcome:

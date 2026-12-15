@@ -28,7 +28,7 @@ class WindowsPlatform:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.apps = AppIndex()
-        self.browser = Browser(self.apps)
+        self.browser = Browser(self.apps, lambda: settings.get("apps.browser") or "chrome")
 
     def refresh_apps(self) -> list[AppEntry]:
         return self.apps.refresh()
@@ -227,6 +227,21 @@ class WindowsPlatform:
     def element_box(self, ref) -> Rect | None:
         from . import elements
         return elements.box_of(ref)
+
+    def page_rect(self, w: WindowInfo) -> Rect | None:
+        """Where a browser window's page sits on screen (below its tabs and address bar)."""
+        from . import elements
+        return elements._page_rect(w.hwnd)
+
+    def client_rect(self, w: WindowInfo) -> Rect | None:
+        return win32.client_rect(w.hwnd)
+
+    def serve_browser_helper(self, on_connection):
+        """Start the pipe the browser helper's host connects to; returns something with stop()."""
+        from .pipe import PipeServer
+        server = PipeServer(on_connection)
+        server.start()
+        return server
 
     def element_at(self, x: int, y: int):
         from . import elements

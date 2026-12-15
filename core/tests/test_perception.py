@@ -258,3 +258,14 @@ def test_marks_are_drawn_on_the_picture():
     jpeg = marks.draw(Image.new("RGB", (800, 600), (30, 30, 30)), region, [("m1", Rect(10, 10, 110, 60))], 1.0)
     pic = Image.open(BytesIO(jpeg))
     assert pic.size == (800, 600) and pic.getpixel((50, 10)) != (30, 30, 30)
+
+
+def test_a_tile_opens_through_its_link_not_its_basket_button():
+    from companion.perception.model import Element
+    from companion.platform.base import Rect
+    tile = Element("image", "Photo 7", Rect(0, 0, 200, 160))
+    tile.parts = [Element("button", "Add to basket", Rect(0, 170, 100, 190)),
+                  Element("link", "Headphones model 7", Rect(0, 200, 200, 230))]
+    assert tile.target().name == "Headphones model 7"
+    tile.parts = [Element("button", "Add to basket", Rect(0, 170, 100, 190))]
+    assert tile.target().name == "Add to basket"
