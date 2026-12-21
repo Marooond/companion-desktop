@@ -6,6 +6,7 @@ The app still runs its Python core from this project folder (the installer phase
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from dataclasses import dataclass
@@ -18,6 +19,9 @@ BUILT_EXE = REPO / "shell" / "src-tauri" / "target" / "release" / "companion-she
 RUNTIME_DLLS = ("WebView2Loader.dll",)    # loads Windows' built-in WebView2 (dynamic with the GNU toolchain)
 BROWSER_HOST = "companion-browser-host.exe"
 BUILT_HOST = REPO / "shell" / "browser-host" / "target" / "release" / BROWSER_HOST
+
+
+INSTALL_INFO = "install.json"      # beside the app: where this project folder is (the shell reads it)
 
 
 class InstallError(RuntimeError):
@@ -76,7 +80,7 @@ def _shortcut(link: Path, target: Path) -> None:
 
 
 def install(places: Places | None = None, desktop: bool = True, built: Path = BUILT_EXE,
-            host: Path = BUILT_HOST) -> list[str]:
+            host: Path = BUILT_HOST, project: Path = REPO) -> list[str]:
     places = places or default_places()
     if not built.exists():
         raise InstallError("The app isn't built yet. In the shell folder run `npm install` once, then "
@@ -90,6 +94,8 @@ def install(places: Places | None = None, desktop: bool = True, built: Path = BU
         if not src.exists():
             raise InstallError(f"{dll} is missing from the build folder. Rebuild with `npm run build`.")
         shutil.copy2(src, places.app_dir / dll)
+    # where to find the core, so moving this folder and installing again is all a move needs
+    (places.app_dir / INSTALL_INFO).write_text(json.dumps({"project": str(project)}, indent=2), encoding="utf-8")
     done = [f"Installed {places.exe}"]
     if host.exists():                  # the browser helper's host (Settings › Apps sets it up)
         shutil.copy2(host, places.app_dir / BROWSER_HOST)
@@ -117,7 +123,7 @@ def uninstall(places: Places | None = None) -> list[str]:
             done.append(f"Removed {link}")
     from .browser.install import remove as remove_helper
     done += [line for line in remove_helper() if line != "Nothing to remove."]
-    for f in [places.exe, places.app_dir / BROWSER_HOST] + [places.app_dir / d for d in RUNTIME_DLLS]:
+    for f in [places.exe, places.app_dir / INSTALL_INFO, places.app_dir / BROWSER_HOST] + [places.app_dir / d for d in RUNTIME_DLLS]:
         if f.exists():
             f.unlink()
             done.append(f"Removed {f}")

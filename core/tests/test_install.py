@@ -68,3 +68,12 @@ def test_missing_loader_dll_is_caught(places, built):
     (built.parent / "WebView2Loader.dll").unlink()
     with pytest.raises(InstallError, match="WebView2Loader.dll"):
         install(places, built=built)
+
+
+def test_install_records_the_project_folder_and_uninstall_removes_it(places, built, tmp_path):
+    import json
+    install(places, built=built, project=tmp_path / "moved here")
+    info = places.app_dir / "install.json"
+    assert json.loads(info.read_text(encoding="utf-8")) == {"project": str(tmp_path / "moved here")}
+    uninstall(places)
+    assert not info.exists()

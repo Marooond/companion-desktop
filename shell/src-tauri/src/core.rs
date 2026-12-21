@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,6 +23,7 @@ pub struct Core {
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
     quitting: AtomicBool,
+    failure: Mutex<Option<String>>, // why it gave up, for windows that load after it did
 }
 
 /// %APPDATA%\Companion, or COMPANION_HOME (must match the core's settings/paths.py).
@@ -36,11 +37,21 @@ pub fn app_data_dir() -> PathBuf {
     base.join("Companion")
 }
 
-/// The project folder (for the Python environment). Baked in at build time for now; the
-/// installer phase will ship the core next to the app instead.
+/// The project folder named in install.json (written beside the app by `companion install`).
+fn installed_project(text: &str) -> Option<PathBuf> {
+    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    v["project"].as_str().filter(|p| !p.is_empty()).map(PathBuf::from)
+}
+
+/// The project folder (for the Python environment): COMPANION_PROJECT, else where it was installed
+/// from, else where it was built (`npm run dev`).
 fn project_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("COMPANION_PROJECT") {
         return PathBuf::from(dir);
+    }
+    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("install.json")));
+    if let Some(dir) = beside.and_then(|f| fs::read_to_string(f).ok()).and_then(|t| installed_project(&t)) {
+        return dir;
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
@@ -49,20 +60,30 @@ fn python_exe() -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("COMPANION_PYTHON") {
         return Ok(PathBuf::from(p));
     }
-    let venv = project_dir().join(".venv").join("Scripts").join("python.exe");
+    let project = project_dir();
+    let venv = project.join(".venv").join("Scripts").join("python.exe");
     if venv.exists() {
         Ok(venv)
     } else {
-        Err(format!(
-            "I can't find my Python environment. Run `uv sync` in {} and start me again.",
-            project_dir().display()
-        ))
+        Err(missing_project(&project))
+    }
+}
+
+fn missing_project(project: &Path) -> String {
+    if project.join("pyproject.toml").exists() {
+        format!("I can't find my Python environment. Run `uv sync` in {} and start me again.", project.display())
+    } else {
+        format!(
+            "My project folder isn't at {} any more. If you moved it, run `uv run companion install` in its new place, then start me again.",
+            project.display()
+        )
     }
 }
 
 impl Core {
     pub fn new() -> Arc<Self> {
-        Arc::new(Core { stdin: Mutex::new(None), child: Mutex::new(None), quitting: AtomicBool::new(false) })
+        Arc::new(Core { stdin: Mutex::new(None), child: Mutex::new(None), quitting: AtomicBool::new(false),
+            failure: Mutex::new(None) })
     }
 
     pub fn start(self: &Arc<Self>, app: AppHandle) {
@@ -88,8 +109,7 @@ impl Core {
                 starts.pop_front();
             }
             if starts.len() >= MAX_RESTARTS {
-                let _ = app.emit("core", json!({"ev": "core_failed",
-                    "text": "My background process keeps stopping. Restart me from the tray, and if it happens again, check logs\\core.log in my app-data folder."}));
+                self.give_up(&app, "My background process keeps stopping. Restart me from the tray, and if it happens again, check logs\\core.log in my app-data folder.".into());
                 return;
             }
             starts.push_back(now);
@@ -134,11 +154,21 @@ impl Core {
                     thread::sleep(Duration::from_millis(800));
                 }
                 Err(text) => {
-                    let _ = app.emit("core", json!({"ev": "core_failed", "text": text}));
+                    self.give_up(&app, text);
                     return;
                 }
             }
         }
+    }
+
+    fn give_up(&self, app: &AppHandle, text: String) {
+        *self.failure.lock().unwrap() = Some(text.clone());
+        let _ = app.emit("core", json!({"ev": "core_failed", "text": text}));
+    }
+
+    /// Why the core gave up, if it has.
+    pub fn failure(&self) -> Option<String> {
+        self.failure.lock().unwrap().clone()
     }
 
     fn spawn(&self, log: &PathBuf) -> Result<std::process::ChildStdout, String> {
@@ -152,6 +182,7 @@ impl Core {
         let mut child = Command::new(&python)
             .args(["-m", "companion", "core"])
             .current_dir(project_dir())
+            .env("PYTHONPATH", project_dir().join("core").join("src")) // the environment may remember an old folder
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONUTF8", "1")
             .env("PYTHONUNBUFFERED", "1")
@@ -169,7 +200,9 @@ impl Core {
 
     pub fn send(&self, msg: &Value) -> Result<(), String> {
         let mut guard = self.stdin.lock().unwrap();
-        let stdin = guard.as_mut().ok_or("The assistant is restarting. Try again in a moment.")?;
+        let stdin = guard.as_mut().ok_or_else(|| {
+            self.failure().unwrap_or_else(|| "The assistant is restarting. Try again in a moment.".into())
+        })?;
         let line = serde_json::to_string(msg).map_err(|e| e.to_string())?;
         stdin
             .write_all(line.as_bytes())
@@ -193,5 +226,24 @@ impl Core {
             }
             let _ = child.kill();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_project_folder_from_install_json() {
+        assert_eq!(installed_project(r#"{"project": "C:\\a b\\Companion"}"#), Some(PathBuf::from(r"C:\a b\Companion")));
+        assert_eq!(installed_project("{}"), None);
+        assert_eq!(installed_project(r#"{"project": ""}"#), None);
+        assert_eq!(installed_project("not json"), None);
+    }
+
+    #[test]
+    fn a_moved_folder_says_so() {
+        let text = missing_project(Path::new(r"C:\nowhere\Companion"));
+        assert!(text.contains(r"C:\nowhere\Companion") && text.contains("companion install"));
     }
 }
