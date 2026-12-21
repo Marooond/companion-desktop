@@ -276,7 +276,7 @@ class Recorder:
     def record_utterance(self, start_timeout: float = 6.0, end_silence: float = 0.9, max_seconds: float = 30.0,
                          cancel: threading.Event | None = None,
                          on_speech_start: Callable[[], None] | None = None,
-                         endpointer: Endpointer | None = None) -> np.ndarray | None:
+                         endpointer: Endpointer | None = None, trace=None) -> np.ndarray | None:
         """Block until one utterance is captured. Returns float32 mono 16 kHz audio, or None if
         nobody spoke before start_timeout or it was cancelled."""
         import sounddevice as sd
@@ -292,16 +292,13 @@ class Recorder:
         pending = np.zeros(0, dtype=np.int16)
 
         try:
-            rate = SAMPLE_RATE
-            try:
-                stream = sd.RawInputStream(samplerate=rate, channels=1, dtype="int16", blocksize=FRAME, device=dev)
-            except Exception:
-                rate = int(sd.query_devices(dev, "input")["default_samplerate"])
-                stream = sd.RawInputStream(samplerate=rate, channels=1, dtype="int16",
-                                           blocksize=int(rate * FRAME_MS / 1000), device=dev)
+            stream, rate = self._open(dev)
             resample = _Resampler(rate)
             with stream:
                 started = False
+                last_voiced = 0.0
+                if trace:
+                    trace.mark("mic_open")
                 t0 = time.monotonic()
                 while not cancel.is_set():
                     data, _overflow = stream.read(stream.blocksize)
@@ -314,10 +311,14 @@ class Recorder:
                         prob = float(vad.predict(frame)) if rms >= self.min_rms else 0.0
                         voiced = prob >= (self.silence_prob if started else self.speech_prob)
                         recent.append(voiced)
+                        if voiced and trace:
+                            last_voiced = trace.now()
                         if not started:
                             preroll.append(raw)
                             if sum(recent) >= 4:          # ~120 ms of speech in the last 240 ms
                                 started = True
+                                if trace:
+                                    trace.mark("speech_start")
                                 frames.extend(preroll)
                                 if on_speech_start:
                                     on_speech_start()
@@ -326,12 +327,25 @@ class Recorder:
                             continue
                         frames.append(raw)
                         if ep.step(voiced, frames) or len(frames) * FRAME_MS >= max_seconds * 1000:
+                            if trace:
+                                trace.mark("speech_end", last_voiced)
                             return self._to_float(frames[: ep.cut] if ep.cut else frames)
                 return None
         except sd.PortAudioError as exc:
             raise MicError(f"Microphone problem: {exc}") from exc
         finally:
             self.on_level(0.0)
+
+    def _open(self, dev):
+        """The mic at 16 kHz if the driver allows it, else at its own rate."""
+        import sounddevice as sd
+        try:
+            return sd.RawInputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16", blocksize=FRAME,
+                                     device=dev), SAMPLE_RATE
+        except Exception:
+            rate = int(sd.query_devices(dev, "input")["default_samplerate"])
+            return sd.RawInputStream(samplerate=rate, channels=1, dtype="int16",
+                                     blocksize=int(rate * FRAME_MS / 1000), device=dev), rate
 
     @staticmethod
     def _to_float(frames: list[bytes]) -> np.ndarray:

@@ -10,6 +10,7 @@ from typing import Callable
 
 from ..router import RouteResult
 from ..settings import app_data_dir, reply_mode
+from ..timing import Trace
 from .audio import Endpointer, MicError, Recorder, sounds_unfinished
 from .hotkey import GlobalHotkey, HotkeyError
 from .stt import Transcriber, stt_prompt
@@ -68,6 +69,7 @@ class VoiceController:
         self.hotkey: GlobalHotkey | None = None
         self.hotkey_paused = False      # Settings is recording a new shortcut
         self.wake = None
+        self.recorder_cls = None        # `companion bench` plays recordings through here
 
     # ---------------------------------------------------------------- lifecycle
     def start(self) -> None:
@@ -153,16 +155,16 @@ class VoiceController:
             return
         if self.state == "thinking":
             return
-        self._start_listening(follow_up=False)
+        self._start_listening(follow_up=False, trace=Trace(source))
 
-    def _start_listening(self, follow_up: bool) -> None:
+    def _start_listening(self, follow_up: bool, trace: Trace | None = None) -> None:
         # a follow-up can be requested from inside the turn that is just finishing: give it a moment
         if not self._busy.acquire(timeout=2.0 if follow_up else 0):
             return
 
         def run():
             try:
-                self._listen(follow_up)
+                self._listen(follow_up, trace)
             except MicError as exc:
                 self._set("idle")
                 self.on_notice(f"{exc}. Check the microphone in Windows sound settings.")
@@ -176,14 +178,16 @@ class VoiceController:
         threading.Thread(target=run, name="listen", daemon=True).start()
 
     # ---------------------------------------------------------------- one turn
-    def _listen(self, follow_up: bool) -> None:
+    def _listen(self, follow_up: bool, trace: Trace | None = None) -> None:
+        trace = trace or Trace("follow_up")
+        trace.info["model_was_loaded"] = bool(self.stt.loaded)
         self._cancel.clear()
         if self.wake:
             self.wake.pause()
         self.stt.preload_async(both=True)   # loads while you talk; a no-op once loaded
         self.tts.preload_async()
         self._set("listening")
-        rec = Recorder(self.settings.get("voice.input_device"), self.on_level,
+        rec = (self.recorder_cls or Recorder)(self.settings.get("voice.input_device"), self.on_level,
                        self.settings.get("voice.mic_sensitivity"))
         hint = self._stt_hint()
         # transcribe as soon as you pause, and keep listening if it sounds like there's more to come
@@ -192,7 +196,7 @@ class VoiceController:
                         unfinished=lambda tr: sounds_unfinished(tr.text))
         audio = rec.record_utterance(
             start_timeout=float(self.settings.get("voice.follow_up_s") or 4) if follow_up else 7.0,
-            cancel=self._cancel, endpointer=ep)
+            cancel=self._cancel, endpointer=ep, trace=trace)
         if audio is None:
             self._set("idle")
             if self._pending and follow_up:
@@ -204,6 +208,8 @@ class VoiceController:
 
         self._set("thinking")
         tr = ep.reuse(audio) or self.stt.transcribe(audio, hint)
+        trace.mark("transcript")
+        trace.info.update(stt_ms=round(tr.seconds * 1000), confidence=round(tr.confidence, 2))
         min_conf = float(self.settings.get("voice.stt_min_confidence") or 0.35)
         if not tr.text or tr.confidence < min_conf:
             if follow_up and not self._pending:
@@ -218,7 +224,7 @@ class VoiceController:
             text, _conf = self._pending
             self._pending = None
             if YES.match(tr.text.strip()):
-                self.submit(text, {"input_mode": "voice", "stt_confidence": 1.0, "confirmed": True})
+                self.submit(text, {"input_mode": "voice", "stt_confidence": 1.0, "confirmed": True, "trace": trace})
                 return
             if NO.match(tr.text.strip()):
                 self.say("Okay, I won't.")
@@ -231,7 +237,7 @@ class VoiceController:
             self._pending = (tr.text, tr.confidence)
             self.say(f"Did you say: {tr.text.rstrip('.?!')}?", follow_up=True)
             return
-        self.submit(tr.text, {"input_mode": "voice", "stt_confidence": tr.confidence})
+        self.submit(tr.text, {"input_mode": "voice", "stt_confidence": tr.confidence, "trace": trace})
 
     def _stt_hint(self) -> str:
         """Names the speech model should expect: open apps, layouts, screen names."""

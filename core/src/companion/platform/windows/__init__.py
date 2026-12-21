@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import subprocess
 import time
@@ -10,6 +11,7 @@ from typing import Any
 
 import win32api
 
+from ... import timing
 from ...router.catalog import AppEntry
 from ...settings import Settings
 from ..base import FlowResult, MediaState, Monitor, Rect, WindowInfo
@@ -22,6 +24,21 @@ def init_thread() -> None:
     """Call once in any thread that will use this platform (COM for UIA, shell and audio)."""
     import pythoncom
     pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+
+
+# calls that change something on the PC: the first one in a command is when it was "sent"
+ACTING = ("relaunch", "set_placement", "move_to_monitor", "snap", "set_window_state", "show_desktop", "focus",
+          "close_window", "close_tab", "play_youtube", "play_spotify", "media_command", "set_volume", "set_mute",
+          "lock", "set_radio", "set_brightness", "capture", "send_keys", "type_text", "scroll", "click", "click_at",
+          "pointer_move", "wheel_at", "drag", "restore_layout")
+
+
+def _timed(fn):
+    @functools.wraps(fn)
+    def call(*args, **kw):
+        timing.sent()
+        return fn(*args, **kw)
+    return call
 
 
 class WindowsPlatform:
@@ -307,3 +324,7 @@ class WindowsPlatform:
             moved.append((cand, win32.get_placement(cand.hwnd)))
             win32.set_placement(cand.hwnd, e["placement"])
         return {"moved": moved, "launched": launched, "missing": missing}
+
+
+for _name in ACTING:
+    setattr(WindowsPlatform, _name, _timed(getattr(WindowsPlatform, _name)))

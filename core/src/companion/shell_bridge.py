@@ -28,6 +28,7 @@ import threading
 from typing import Any, Callable
 
 from .app import Companion, Worker
+from .timing import Trace
 from .keychain import effective_brain_mode
 from .executor.outcome import DONE
 from .router import RouteResult
@@ -317,6 +318,7 @@ class Bridge:
         threading.Thread(target=run, name="card-" + method, daemon=True).start()
 
     def _submit(self, text: str, meta: dict) -> None:
+        meta.setdefault("trace", Trace(meta.get("input_mode", "text")))
         route = self.c.route(text)
         self.send({"ev": "routed", "text": text, "intent": route.intent if route.is_action else None,
                    "shape": shape_for(route) if route.is_action else "orb",

@@ -10,6 +10,7 @@ import time
 
 import win32gui
 
+from ... import timing
 from ..base import FlowResult, MediaState, WindowInfo
 from . import media, uia, win32
 from .apps import AppIndex, chosen_browser
@@ -60,6 +61,7 @@ class Browser:
     def open_url(self, url: str, hint: str = "", timeout: float = 10.0) -> WindowInfo | None:
         exe, path = chosen_browser(self.choice())
         before = {w.hwnd: w.title for w in win32.list_app_windows() if not exe or w.process_name == exe}
+        timing.sent()
         if path:
             subprocess.Popen([path, url])          # a new tab in that browser (or a new window if it's closed)
         else:

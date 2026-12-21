@@ -12,6 +12,7 @@ import time
 import uuid
 import winreg
 
+from ... import timing
 from ...router.catalog import AppEntry
 from ..base import WindowInfo
 from . import win32
@@ -155,6 +156,7 @@ class AppIndex:
             return None
         before = {w.hwnd for w in win32.list_app_windows()}
         target_mon = win32.cursor_monitor()
+        timing.sent()
         if app.app_id:
             subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app.app_id}"])
         elif app.exe:

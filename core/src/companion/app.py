@@ -6,6 +6,7 @@ import queue
 import threading
 from typing import Callable
 
+from . import timing
 from .conversation import Conversation
 from .executor import Executor, Outcome
 from .router import Catalog, RouteResult, Router
@@ -84,11 +85,19 @@ class Companion:
         if not r.is_action:
             meta["conversation"] = self.conversation.as_context()   # the turns before this one
         self.conversation.add_user(text, r.intent if r.is_action else None, meta.get("input_mode", "text"))
-        if r.is_action:
-            out = self.executor.handle(r, meta)
-        else:
-            out = self.executor.handle(r, meta, on_speak=lambda said: self.speak_hook(said, meta),
-                                       extra=self._brain_extra())
+        trace = meta.get("trace") or timing.Trace(meta.get("input_mode", "text"))
+        timing.activate(trace)
+        trace.mark("action_start")
+        try:
+            if r.is_action:
+                out = self.executor.handle(r, meta)
+            else:
+                out = self.executor.handle(r, meta, on_speak=lambda said: self.speak_hook(said, meta),
+                                           extra=self._brain_extra())
+        finally:
+            timing.activate(None)
+        trace.mark("done")
+        timing.write(trace, intent=r.intent if r.is_action else None, status=out.status, verified=out.verified)
         self.conversation.add_assistant(out.message, out.status)
         return r, out
 

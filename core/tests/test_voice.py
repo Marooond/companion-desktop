@@ -175,7 +175,8 @@ def voice(monkeypatch, router, isolated_app_data):
         settings = Settings()
         route = staticmethod(router.route)
     submitted = []
-    ctl = vc.VoiceController(C(), lambda text, meta: submitted.append((text, meta)))
+    ctl = vc.VoiceController(C(), lambda text, meta: submitted.append(
+        (text, {k: v for k, v in meta.items() if k != "trace"})))
     ctl.submitted = submitted
     return ctl
 

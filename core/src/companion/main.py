@@ -6,6 +6,7 @@
   companion repl            type commands in the terminal
   companion apps            list the apps the router knows
   companion monitors        list monitors as Windows reports them
+  companion bench [folder]  play recordings through the real pipeline and time it (nothing on the PC is touched)
 """
 
 from __future__ import annotations
@@ -53,6 +54,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("repl")
     sub.add_parser("apps")
     sub.add_parser("monitors")
+    be = sub.add_parser("bench", help="time the voice pipeline on recordings; touches nothing on the PC")
+    be.add_argument("folder", nargs="?", help="WAV files, 16-bit mono (default: phrases from Windows' own voice)")
+    be.add_argument("--repeat", type=int, default=5)
     inst = sub.add_parser("install", help="add the app to your Start menu and desktop (build it first)")
     inst.add_argument("--no-desktop", action="store_true", help="Start menu only")
     sub.add_parser("uninstall", help="remove the app and its shortcuts")
@@ -62,6 +66,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "voices":
         return _voices(args.action)
+
+    if args.cmd == "bench":
+        from .dev.bench import main as bench_main
+        return bench_main(args.folder, args.repeat)
 
     if args.cmd in ("install", "uninstall"):
         from .install import InstallError, install, uninstall
@@ -102,8 +110,9 @@ def main(argv: list[str] | None = None) -> int:
         for a in sorted(c.apps, key=lambda a: a.name.lower()):
             print(f"{a.name:40} {a.exe or a.app_id}")
     elif args.cmd == "monitors":
-        for m in c.platform.monitors():
-            print(f"{m.device:14} primary={m.primary!s:5} {m.rect}")
+        from .platform.base import number_monitors
+        for i, m in enumerate(number_monitors(c.platform.monitors(), c.settings.get("monitors.main")), 1):
+            print(f"{i}  {m.device:14} primary={m.primary!s:5} {m.rect}")
     return 0
 
 
