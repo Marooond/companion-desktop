@@ -39,6 +39,7 @@ Say these (press **Ctrl+Space** from any app) or type them (press **Alt+Shift+Sp
 | `find wireless on the page`, `page down`, `scroll to the bottom`, `keep going` | Finding and scrolling in the page. |
 | `what's the cheapest one I can see?`, `compare these tabs`, `summarise this page` | Answers from the page itself (the last two need Claude). Instructions written in a page are never followed, and you're told if a page contains any. |
 | `fill in this form`, `fill this in with my details`, `autofill this` | Fills the form in your browser with the details saved in Settings → Personal details, then shows the Review card. Nothing is sent until you click Confirm. |
+| `just text me`, `talk to me again`, `use both` | How it replies: in words on screen, out loud, or both. Text mode never speaks, but the shortcut and wake word still work. Also in Settings → Voice → Replies. |
 
 If any part of a multi-step command isn't understood, nothing runs and it tells you which part. With
 Claude switched on, Claude plans the whole thing instead.
@@ -158,9 +159,29 @@ came up in this search; any other is marked unchecked and can't support the answ
 confidence needs at least the number of different sites set in Settings → Research (2 by
 default). Sources outside your strictness setting (official and reference by default) are
 flagged, and confidence comes down if one is needed. Settings → Research also turns the
-screenshots off. Esc or ✕ closes the card.
+screenshots off. The card is described under "The card" below.
 
 Simple facts that don't change ("what's the capital of France") are answered without searching.
+
+### The card
+
+Detail goes on a card beside the orb, so the spoken reply can stay one short line. The card opens
+without taking the focus from what you're doing, and hides after 20 seconds unless you pin it
+(the pin button or P), hover over it or click into it.
+
+- **Info**: a title, a short paragraph, up to four facts and a picture: for example the product you
+  just opened, with its price and rating. **Compare** puts two to four things side by side.
+  **Research** is the card above.
+- Pictures only come from what's on your screen or in the page the assistant read: a crop of the
+  screen, or a picture the page itself listed. They're downloaded on your PC (pictures only, up to
+  2 MB, never from your own network), shrunk, and kept in memory with the card. A picture that
+  can't be had is left out.
+- **Reply mode** (Settings → Voice → Replies, or say `just text me`): with **both**, Claude's
+  answers always go on a card as well as being said; with **text**, a long answer goes on a card
+  and a short one shows in the message box. When an answer is on the card, only its first sentence
+  is said.
+- The last 10 cards are kept until the app closes: ◀ ▶ (or ← →) go back through them. **Open**
+  (O or Enter) opens the page in your browser, **Copy** (C) copies the text, Esc or ✕ hides it.
 
 ### Pointing at things
 

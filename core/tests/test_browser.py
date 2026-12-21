@@ -533,11 +533,11 @@ def test_proof_screenshots_prefer_the_chosen_browser(monkeypatch):
 
 
 def test_research_proofs_follow_the_setting(monkeypatch):
-    from companion.research import cards
+    from companion.card import cards
     seen = []
     monkeypatch.setattr(cards, "capture_all", lambda sources, on_done, prefer: seen.append(prefer))
     s = Settings()
-    rc = cards.ResearchCards(s, lambda k, d: None, lambda url: None)
+    rc = cards.Cards(s, lambda k, d: None, lambda url: None)
     rc.capture([], lambda i, p: None)
     s.update({"apps.browser": "edge"}, source="voice")
     rc.capture([], lambda i, p: None)

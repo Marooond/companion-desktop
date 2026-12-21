@@ -130,9 +130,11 @@ class Actions:
         self.pointer = Pointer(platform, settings, lambda kind, data: self.on_event(kind, data),
                                locked_window=self.forms.locked_window, web=self.pages)
         self.pages.pointer = self.pointer
-        from ..research.cards import ResearchCards, domain_of
-        self.research = ResearchCards(settings, lambda kind, data: self.on_event(kind, data),
-                                      open_url=lambda url: self.do_open_site(url, domain_of(url)))
+        from ..card.cards import Cards
+        from ..research.cards import domain_of
+        self.cards = Cards(settings, lambda kind, data: self.on_event(kind, data),
+                           open_url=lambda url: self.do_open_site(url, domain_of(url)),
+                           pointer=self.pointer, pages=self.pages, platform=platform)
         self.context_window: WindowInfo | None = None   # "it" inside a sequence
         self._last_scroll: tuple[float, str, str, Any] | None = None   # (when, how, direction, amount)
 

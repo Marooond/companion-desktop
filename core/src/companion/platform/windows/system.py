@@ -121,6 +121,23 @@ def capture_jpeg(rect: Rect, max_side: int = 1568, quality: int = 80) -> bytes:
     return buf.getvalue()
 
 
+def copy_text(text: str) -> bool:
+    """Put text on the clipboard (the card's Copy button)."""
+    import win32clipboard
+    for _ in range(5):                       # another app may have it open for a moment
+        try:
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardText(text, win32clipboard.CF_UNICODETEXT)
+                return True
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception:
+            time.sleep(0.05)
+    return False
+
+
 def clipboard_text(limit: int = 2000) -> str:
     """The clipboard's text, if it holds text. Read-only, and only the first `limit` characters."""
     import win32clipboard

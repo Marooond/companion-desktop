@@ -9,7 +9,7 @@ import time
 from typing import Callable
 
 from ..router import RouteResult
-from ..settings import app_data_dir
+from ..settings import app_data_dir, reply_mode
 from .audio import Endpointer, MicError, Recorder, sounds_unfinished
 from .hotkey import GlobalHotkey, HotkeyError
 from .stt import Transcriber, stt_prompt
@@ -45,13 +45,6 @@ def follow_up_allowed(route: RouteResult | None) -> bool:
         return False
     return not (route.intent == "media" and route.slots.get("action") in ("play", "next", "previous"))
 
-
-
-def reply_mode(settings) -> str:
-    """voice (speaks replies to what you said), text (never speaks) or both (speaks, and answers also go
-    on the card)."""
-    mode = str(settings.get("voice.reply") or "voice")
-    return mode if mode in ("voice", "text", "both") else "voice"
 
 
 class VoiceController:
@@ -257,7 +250,7 @@ class VoiceController:
                 self._set("idle")
             return
         # Claude's reply may already have been said while it streamed in
-        self.say(outcome.message, follow_up=voice and follow_up_allowed(route),
+        self.say(meta.get("say") or outcome.message, follow_up=voice and follow_up_allowed(route),
                  queued=bool(getattr(outcome, "spoken", False)))
 
     def should_speak(self, meta: dict) -> bool:

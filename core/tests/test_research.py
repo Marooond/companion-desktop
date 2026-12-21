@@ -15,7 +15,8 @@ from companion.brain.claude import collect_sources, mark_sources, norm_url, repl
 from companion.brain.usage import Usage, cost_usd
 from companion.executor.outcome import DONE, FAILED, done
 from companion.research import proof as proofmod
-from companion.research.cards import ResearchCards, build_card
+from companion.card.cards import Cards
+from companion.research.cards import build_card
 from companion.research.proof import Proof, capture_all, is_web_url, shot_clip
 from companion.settings import Settings
 
@@ -107,8 +108,8 @@ class Captured:
 def cards(settings):
     events, opened = [], []
     cap = Captured()
-    svc = ResearchCards(settings, lambda k, d: events.append((k, d)), lambda url: (opened.append(url), done("ok"))[1],
-                        capture=cap)
+    svc = Cards(settings, lambda k, d: events.append((k, d)), lambda url: (opened.append(url), done("ok"))[1],
+                capture=cap)
     svc.events, svc.opened, svc.cap = events, opened, cap
     return svc
 
@@ -116,22 +117,28 @@ def cards(settings):
 def wait_proofs(svc, n, timeout=5):
     import time
     end = time.monotonic() + timeout
-    while sum(1 for k, _ in svc.events if k == "research_proof") < n:
+    while sum(1 for k, _ in svc.events if k == "card_proof") < n:
         assert time.monotonic() < end, "proofs never arrived"
         time.sleep(0.01)
+
+
+def research(cards, card_id=None):
+    got = cards.get(card_id)
+    assert got is not None and got["card"]["kind"] == "research"
+    return got["card"]["research"]
 
 
 def test_showing_a_card_opens_its_window_and_screenshots_only_checked_sources(cards):
     out = cards.show(card_args(sources=[dict(OFFICIAL), dict(WIKI, seen=False), dict(FORUM)]))
     assert out.status == DONE
-    assert cards.events[0] == ("research_open", 1)
+    assert cards.events[0] == ("card_open", 1)
     wait_proofs(cards, 1)
     assert cards.cap.asked == [[(OFFICIAL["url"], OFFICIAL["passage"])]]
-    card = cards.get()
+    card = research(cards)
     assert [s["proof"] for s in card["sources"]] == ["done", "off", "off"]
     assert card["sources"][0]["image"].startswith("data:image/jpeg;base64,")
-    ev = [d for k, d in cards.events if k == "research_proof"][0]
-    assert ev["card"] == 1 and ev["index"] == 0 and ev["source"]["found"] is True
+    ev = [d for k, d in cards.events if k == "card_proof"][0]
+    assert ev["id"] == 1 and ev["index"] == 0 and ev["source"]["found"] is True
 
 
 def test_a_missing_passage_or_a_failed_page_is_reported_not_hidden(cards):
@@ -139,7 +146,7 @@ def test_a_missing_passage_or_a_failed_page_is_reported_not_hidden(cards):
                          WIKI["url"]: Proof(error="the page didn't load (net::ERR_NAME_NOT_RESOLVED)")}
     cards.show(card_args())
     wait_proofs(cards, 2)
-    a, b = cards.get()["sources"]
+    a, b = research(cards)["sources"]
     assert a["proof"] == "done" and a["found"] is False
     assert b["proof"] == "failed" and "didn't load" in b["error"] and b["image"] == ""
 
@@ -147,24 +154,26 @@ def test_a_missing_passage_or_a_failed_page_is_reported_not_hidden(cards):
 def test_proofs_can_be_turned_off(cards, settings):
     settings.update({"research.proof_screenshots": False}, source="settings_ui")
     cards.show(card_args())
-    assert cards.cap.asked == [] and all(s["proof"] == "off" for s in cards.get()["sources"])
+    assert cards.cap.asked == [] and all(s["proof"] == "off" for s in research(cards)["sources"])
 
 
-def test_a_late_proof_for_a_replaced_card_is_dropped(cards):
+def test_earlier_cards_stay_in_the_history_and_their_late_proofs_still_land(cards):
     cards.show(card_args())
-    first = cards._card.id
     cards.show(card_args(answer="Something else"))
-    cards._set_proof(first, 0, Proof(image=b"x", found=True))
-    assert cards.get()["answer"] == "Something else"
+    assert research(cards)["answer"] == "Something else"
+    cards._set_proof(1, 0, Proof(image=b"x", found=True, partial=True))
+    assert research(cards, 1)["sources"][0]["partial"] is True
+    for _ in range(12):
+        cards.show_text("Another answer.")
+    cards._set_proof(1, 0, Proof(image=b"x", found=True))        # card 1 has left the history: dropped
+    assert cards.get(1) is None
 
 
 def test_opening_a_source_uses_the_cards_own_address(cards):
     cards.show(card_args())
-    assert cards.open_source(1, 1).status == DONE and cards.opened == [WIKI["url"]]
-    assert cards.open_source(1, 7).status == FAILED
-    assert cards.open_source(99, 0).status == FAILED
-    cards.close(1)
-    assert cards.get() is None and cards.open_source(1, 0).status == FAILED
+    assert cards.open(1, source=1).status == DONE and cards.opened == [WIKI["url"]]
+    assert cards.open(1, source=7).status == FAILED
+    assert cards.open(99, source=0).status == FAILED
 
 
 def test_an_unusable_card_is_a_failed_step(cards):
@@ -300,7 +309,7 @@ def bridge(tmp_path, isolated_app_data):
     from companion.shell_bridge import Bridge
     events: queue.Queue = queue.Queue()
     b = Bridge(Companion(platform=FakePlatform(tmp_path)), events.put, voice=False)
-    b.c.executor.actions.research.capture = Captured()
+    b.c.executor.actions.cards.capture = Captured()
     b.start()
     b.events = events
     yield b
@@ -316,21 +325,21 @@ def wait_for(b, ev, timeout=5):
 
 def test_the_card_window_and_only_it_can_read_the_card(bridge):
     wait_for(bridge, "ready")
-    bridge.c.executor.actions.research.show(card_args())
-    assert wait_for(bridge, "research_open") == {"ev": "research_open", "card": 1}     # no contents broadcast
-    proof = wait_for(bridge, "research_proof")
-    assert proof["to"] == "research" and proof["card"] == 1
-    for sender in ("main", "settings", "review", None):
-        bridge.handle({"cmd": "research", "from": sender, "id": 3, "method": "get"})
+    bridge.c.executor.actions.cards.show(card_args())
+    assert wait_for(bridge, "card_open") == {"ev": "card_open", "id": 1}     # no contents broadcast
+    proof = wait_for(bridge, "card_proof")
+    assert proof["to"] == "card" and proof["id"] == 1
+    for sender in ("main", "orb", "settings", "review", None):
+        bridge.handle({"cmd": "card", "from": sender, "id": 3, "method": "get"})
         r = wait_for(bridge, "reply")
-        assert not r["ok"] and "Only the research card" in r["error"]["message"]
-    bridge.handle({"cmd": "research", "from": "research", "id": 4, "method": "get"})
+        assert not r["ok"] and "Only the card" in r["error"]["message"]
+    bridge.handle({"cmd": "card", "from": "card", "id": 4, "method": "get"})
     r = wait_for(bridge, "reply")
-    assert r["to"] == "research" and r["ok"] and r["result"]["answer"] == "Not officially stated"
-    bridge.handle({"cmd": "research", "from": "research", "id": 5, "method": "open_source", "params": {"card": "1"}})
+    assert r["to"] == "card" and r["ok"] and r["result"]["card"]["research"]["answer"] == "Not officially stated"
+    assert r["result"]["pos"] == 1 and r["result"]["total"] == 1 and "style" in r["result"]["look"]
+    bridge.handle({"cmd": "card", "from": "card", "id": 5, "method": "open", "params": {"id": "1"}})
     assert not wait_for(bridge, "reply")["ok"]
-    bridge.handle({"cmd": "research_closed", "from": "research"})
-    bridge.handle({"cmd": "research", "from": "research", "id": 6, "method": "get"})
+    bridge.handle({"cmd": "card", "from": "card", "id": 6, "method": "get", "params": {"id": 42}})
     assert wait_for(bridge, "reply")["result"] is None
 
 

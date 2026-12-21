@@ -1,4 +1,5 @@
-"""The research card (SPEC Part C §7): ANSWER, CONFIDENCE, BREAKDOWN and PROOF in a window of its own.
+"""The research card's rules (SPEC Part C §7): ANSWER, CONFIDENCE, BREAKDOWN and PROOF. It shows in the
+card window (card/cards.py, kind "research").
 
 Claude fills the card with `ui.show_card`; this file checks it against what actually happened and
 against your research settings before it's shown, so the card is honest even when the plan isn't:
@@ -6,20 +7,15 @@ against your research settings before it's shown, so the card is honest even whe
 - a source of a kind your settings don't accept (community, say) is flagged;
 - "high" confidence needs at least `research.min_sources` checked sources on different sites, and
   with none at all the confidence is "low", whatever Claude said.
-Proof screenshots are taken in the background and arrive on the card as they finish.
 """
 
 from __future__ import annotations
 
-import base64
-import itertools
-import threading
-from dataclasses import asdict, dataclass, field
-from typing import Any, Callable
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlparse
 
-from ..executor.outcome import Outcome, done, failed
-from .proof import Proof, capture_all, is_web_url
+from .proof import is_web_url
 
 TYPES = ("official", "reference", "community")
 CONFIDENCE = ("high", "medium", "low")
@@ -135,73 +131,3 @@ def build_card(args: dict, settings, card_id: int) -> Card:
     return Card(id=card_id, question=_text(args.get("question"), 200, "question"), answer=answer,
                 confidence=confidence, why=_text(args.get("why"), 120, "why"), breakdown=points,
                 conflicts=_text(args.get("conflicts"), 400, "conflicts"), sources=sources, notes=notes)
-
-
-class ResearchCards:
-    """The card on show (one at a time) and its proof screenshots."""
-
-    def __init__(self, settings, on_event: Callable[[str, Any], None], open_url: Callable[[str], Outcome],
-                 capture: Callable | None = None):
-        self.settings = settings
-        self.on_event = on_event
-        self.open_url = open_url
-        # proofs open in the browser chosen in Settings › Apps (Chrome unless changed)
-        self.capture = capture or (lambda sources, on_done: capture_all(
-            sources, on_done, prefer=settings.get("apps.browser") or "chrome"))
-        self._lock = threading.Lock()
-        self._card: Card | None = None
-        self._ids = itertools.count(1)
-
-    def show(self, args: dict) -> Outcome:
-        try:
-            card = build_card(args, self.settings, next(self._ids))
-        except CardError as exc:
-            return failed(f"ui.show_card {exc}.")
-        todo = []
-        if self.settings.get("research.proof_screenshots", True):
-            for i, s in enumerate(card.sources):
-                if s.seen and s.allowed:
-                    s.proof = "waiting"
-                    todo.append((i, s.url, s.passage))
-        with self._lock:
-            self._card = card
-        self.on_event("research_open", card.id)
-        if todo:
-            threading.Thread(target=self._proofs, args=(card.id, todo), name="proofs", daemon=True).start()
-        return done("The research card is showing.", verified=True)
-
-    def _proofs(self, card_id: int, todo: list[tuple[int, str, str]]) -> None:
-        index = [i for i, _, _ in todo]
-
-        def finished(k: int, proof: Proof) -> None:
-            self._set_proof(card_id, index[k], proof)
-        self.capture([(url, passage) for _, url, passage in todo], finished)
-
-    def _set_proof(self, card_id: int, i: int, proof: Proof) -> None:
-        with self._lock:
-            card = self._card
-            if card is None or card.id != card_id:
-                return                        # that card has gone
-            s = card.sources[i]
-            s.found, s.partial, s.error = proof.found, proof.partial, proof.error
-            s.image = ("data:image/jpeg;base64," + base64.b64encode(proof.image).decode()) if proof.image else ""
-            s.proof = "done" if proof.image else "failed"
-            data = {"card": card_id, "index": i, "source": asdict(s)}
-        self.on_event("research_proof", data)
-
-    def get(self) -> dict | None:
-        with self._lock:
-            return asdict(self._card) if self._card else None
-
-    def open_source(self, card_id: int, index: int) -> Outcome:
-        with self._lock:
-            card = self._card
-            if card is None or card.id != card_id or not 0 <= index < len(card.sources):
-                return failed("That card has closed.")
-            url = card.sources[index].url
-        return self.open_url(url)
-
-    def close(self, card_id: int | None = None) -> None:
-        with self._lock:
-            if self._card is not None and (card_id is None or self._card.id == card_id):
-                self._card = None

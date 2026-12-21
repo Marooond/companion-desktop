@@ -62,6 +62,8 @@ fn refresh_visibility(app: &AppHandle) {
     let _ = if hide { w.hide() } else { w.show() };
     if !hide {
         bare(&w);
+    } else if let Some(card) = app.get_webview_window("card") {
+        hide_card(&card);                 // the card goes with the orb; it isn't brought back
     }
     shell_event(app, json!({"ev": "visible", "visible": !hide}));
 }
@@ -216,50 +218,107 @@ pub(crate) fn review_opened(app: &AppHandle) {
     });
 }
 
-// ---------------------------------------------------------------------------- research card window
+// ---------------------------------------------------------------------------- the card window
 
-const RESEARCH_W: f64 = 620.0;
-const RESEARCH_H: f64 = 760.0;
+const CARD_GAP_CSS: f64 = 12.0;
 
-/// The research card (SPEC Part C §7): the answer, how sure it is, and screenshots proving it. It
-/// fetches the card from the core itself (and again when the core says a new one is up). Not always
-/// on top: it's for reading, not a decision.
-fn open_research(app: &AppHandle) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window("research") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-        return Ok(());
+/// The card (SPEC Part D, "The card"): a borderless window beside the orb for answers, products,
+/// comparisons and research. It never takes focus: it's shown without activating (a click on it
+/// gives it the keyboard). The page asks the core for the card and then for its size (card_fit).
+fn open_card(app: &AppHandle) -> Result<(), String> {
+    if app.get_webview_window("card").is_some() {
+        return Ok(()); // the page heard card_open too and fetches the new card itself
     }
-    let w = WebviewWindowBuilder::new(app, "research", WebviewUrl::App("research.html".into()))
-        .title("Research")
-        .inner_size(RESEARCH_W, RESEARCH_H)
-        .min_inner_size(460.0, 420.0)
-        .center()
-        .resizable(true)
-        .minimizable(true)
-        .background_color(Color(14, 17, 23, 255))
-        .focused(true)
+    let w = WebviewWindowBuilder::new(app, "card", WebviewUrl::App("card.html".into()))
+        .title("Companion card")
+        .inner_size(440.0, 220.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .focused(false)
+        .visible(false)
         .build()
         .map_err(|e| e.to_string())?;
-    let core = Arc::clone(&app.state::<Shell>().core);
+    let me = w.clone();
     w.on_window_event(move |event| {
-        if let WindowEvent::Destroyed = event {
-            let _ = core.send(&json!({"cmd": "research_closed", "from": "research"}));
+        if let WindowEvent::Focused(_) | WindowEvent::Resized(_) = event {
+            bare(&me);
         }
     });
-    let _ = w.set_focus();
     Ok(())
 }
 
-/// The core put a research card up: open (or refresh) its window, on the main thread.
-pub(crate) fn research_opened(app: &AppHandle) {
+/// The core put a card up: make sure its window exists (from the reader thread, so on the main thread).
+pub(crate) fn card_opened(app: &AppHandle) {
     let h = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if let Err(e) = open_research(&h) {
-            eprintln!("couldn't open the research card: {e}");
+        if let Err(e) = open_card(&h) {
+            eprintln!("couldn't open the card: {e}");
         }
     });
+}
+
+fn work_rect(m: &tauri::Monitor) -> Rect {
+    let wa = m.work_area();
+    Rect { x: wa.position.x, y: wa.position.y, w: wa.size.width as i32, h: wa.size.height as i32 }
+}
+
+/// The card's page has drawn itself: size it (CSS pixels), put it beside the orb and show it without
+/// taking focus. Not while a full-screen app has the orb hidden.
+#[tauri::command]
+fn card_fit(window: WebviewWindow, shell: State<Shell>, width: f64, height: f64) -> Result<(), String> {
+    if window.label() != "card" {
+        return Err("only the card".into());
+    }
+    if shell.hidden_for_fullscreen.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let (orb_win, corner) = {
+        let layout = shell.layout.lock().unwrap();
+        let l = layout.as_ref().ok_or("the orb isn't placed yet")?;
+        (l.win, l.corner)
+    };
+    let monitors = window.available_monitors().map_err(|e| e.to_string())?;
+    let (cx, cy) = (orb_win.x + orb_win.w / 2, orb_win.y + orb_win.h / 2);
+    let monitor = monitors.iter().find(|m| work_rect(m).contains(cx, cy)).cloned()
+        .or(window.primary_monitor().map_err(|e| e.to_string())?)
+        .ok_or("no monitor")?;
+    let scale = monitor.scale_factor();
+    let px = |css: f64| (css * scale).round() as i32;
+    let r = overlay::card_place(work_rect(&monitor), orb_win, corner, px(width.clamp(200.0, 900.0)),
+                                px(height.clamp(80.0, 900.0)), px(CARD_GAP_CSS));
+    window.set_size(PhysicalSize::new(r.w as u32, r.h as u32)).map_err(|e| e.to_string())?;
+    window.set_position(PhysicalPosition::new(r.x, r.y)).map_err(|e| e.to_string())?;
+    window.set_position(PhysicalPosition::new(r.x, r.y)).map_err(|e| e.to_string())?; // after a DPI change
+    if let Ok(h) = window.hwnd() {
+        overlay::win::show_no_activate(h);
+        overlay::win::strip_caption(h);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn card_hide(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != "card" {
+        return Err("only the card".into());
+    }
+    hide_card(&window);
+    Ok(())
+}
+
+/// The card was shown without tao (to keep the focus where it is), so it's hidden the same way.
+fn hide_card(window: &WebviewWindow) {
+    match window.hwnd() {
+        Ok(h) => overlay::win::hide(h),
+        Err(_) => {
+            let _ = window.hide();
+        }
+    }
 }
 
 /// The core says setup hasn't been done: open the wizard, once per run.
@@ -643,7 +702,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![core_send, place, set_hit_region, launcher_show, launcher_hide,
                                                  launcher_toggle, set_hidden, quit, settings_open,
-                                                 monitors_identify, autostart_get, autostart_set])
+                                                 monitors_identify, autostart_get, autostart_set, card_fit,
+                                                 card_hide])
         .setup(move |app| {
             let handle = app.handle().clone();
             if let Some(w) = orb_window(&handle) {

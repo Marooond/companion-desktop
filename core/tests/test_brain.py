@@ -566,17 +566,17 @@ def test_research_runs_web_tools_and_shows_an_honest_card(make, router, usage):
     official, made_up = "https://www.leagueoflegends.com/en-gb/champions/yone/", "https://invented.example/yone"
     text = json.dumps(reply("Not officially stated; low confidence.", plan=[("ui.show_card", _card(official, made_up))]))
     ex, client, events = make([FakeStream(text, before=_search_blocks(official))])
-    cards = ex.actions.research
+    cards = ex.actions.cards
     cards.capture = lambda sources, on_done: None            # no browser in tests
     out = ask(ex, router, "how old is yone from league of legends")
     assert out.status == DONE and out.message == "Not officially stated; low confidence."
     sent = client.calls[0]
     assert [t["name"] for t in sent["tools"]] == ["web_search", "web_fetch"]
     assert all(t.get("max_uses") for t in sent["tools"])
-    card = cards.get()
+    card = cards.get()["card"]["research"]
     assert [s["seen"] for s in card["sources"]] == [True, False]     # Claude's "seen" is overwritten
     assert card["confidence"] == "medium"                             # one checked site isn't enough for high
-    assert ("researching", "Searching the web…") in events and ("research_open", card["id"]) in events
+    assert ("researching", "Searching the web…") in events and ("card_open", card["id"]) in events
 
 
 def test_a_paused_search_is_resumed_without_an_extra_message(make, router, usage):
@@ -584,12 +584,12 @@ def test_a_paused_search_is_resumed_without_an_extra_message(make, router, usage
     paused = FakeStream("", stop_reason="pause_turn", before=_search_blocks(url))
     final = json.dumps(reply("Not officially stated.", plan=[("ui.show_card", _card(url))]))
     ex, client, _ = make([paused, final])
-    ex.actions.research.capture = lambda sources, on_done: None
+    ex.actions.cards.capture = lambda sources, on_done: None
     out = ask(ex, router, "how old is yone from league of legends")
     assert out.status == DONE and len(client.calls) == 2
     resumed = client.calls[1]["messages"]
     assert [m["role"] for m in resumed] == ["user", "assistant"]     # the paused turn, sent back as it was
-    assert ex.actions.research.get()["sources"][0]["seen"] is True   # what the paused part found still counts
+    assert ex.actions.cards.get()["card"]["research"]["sources"][0]["seen"] is True   # what the paused part found still counts
     assert usage.month()["requests"] == 2
 
 

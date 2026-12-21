@@ -54,6 +54,13 @@ def _overrides(defaults: dict, data: dict) -> dict:
     return out
 
 
+def reply_mode(settings) -> str:
+    """voice (speaks replies to what you said), text (never speaks) or both (speaks, and answers also go
+    on the card)."""
+    mode = str(settings.get("voice.reply") or "voice")
+    return mode if mode in ("voice", "text", "both") else "voice"
+
+
 def migrate(user: dict) -> bool:
     """Bring an older settings.json up to date. Returns True if anything changed.
     - voice.text_only and voice.speak_replies became voice.reply (voice, text or both): text-only, or

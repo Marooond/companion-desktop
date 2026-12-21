@@ -417,8 +417,9 @@ class PlanTools:
         return out
 
     def t_ui_show_card(self, args: dict) -> Outcome:
-        """The research card. Its sources arrive marked `seen` by the brain (opened in this search)."""
-        return self.a.research.show(args)
+        """The card: info, compare or research. Research sources arrive marked `seen` by the brain
+        (opened in this search)."""
+        return self.a.cards.show(args)
 
     def t_browser_submit(self, args: dict) -> Outcome:
         """Reached only through the executor's gate, with a token from a Confirm click."""

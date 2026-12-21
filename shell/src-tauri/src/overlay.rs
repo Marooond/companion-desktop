@@ -94,6 +94,24 @@ pub fn orb_centre(win: Rect, slot: i32, corner: Corner) -> (i32, i32) {
     (cx, cy)
 }
 
+/// Where the card goes (SPEC Part D, "The card"): beside the orb's window, on the side towards the
+/// middle of the screen, level with the orb's edge, so it never covers the orb or its message box.
+/// Without room beside it (a narrow screen), above or below the orb's window instead. Always inside
+/// the work area.
+pub fn card_place(work: Rect, orb_win: Rect, corner: Corner, w: i32, h: i32, gap: i32) -> Rect {
+    let w = w.min(work.w);
+    let h = h.min(work.h);
+    let mut x = if corner.right() { orb_win.x - gap - w } else { orb_win.right() + gap };
+    let mut y = if corner.bottom() { orb_win.bottom() - h } else { orb_win.y };
+    if x < work.x || x + w > work.right() {
+        x = if corner.right() { orb_win.right() - w } else { orb_win.x };
+        y = if corner.bottom() { orb_win.y - gap - h } else { orb_win.bottom() + gap };
+    }
+    let x = x.clamp(work.x, work.right() - w);
+    let y = y.clamp(work.y, work.bottom() - h);
+    Rect { x, y, w, h }
+}
+
 /// A clickable area, in CSS pixels relative to the window.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct HitShape {
@@ -123,9 +141,9 @@ pub mod win {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
-        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, GWL_STYLE, SPI_GETWORKAREA,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WS_CAPTION, WS_SYSMENU,
+        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, GWL_STYLE,
+        HWND_TOPMOST, SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+        SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WS_CAPTION, WS_SYSMENU,
     };
 
     /// Take the title-bar styles off a borderless window. tao keeps WS_CAPTION on undecorated windows,
@@ -194,6 +212,23 @@ pub mod win {
         }
     }
 
+    /// Show a window on top without activating it: the card never takes focus from what you're doing.
+    pub fn show_no_activate(hwnd: HWND) {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+    }
+
+    /// Hide a window shown by `show_no_activate`. tao never saw that show, so its own hide() thinks
+    /// the window is already hidden and does nothing.
+    pub fn hide(hwnd: HWND) {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+
     /// A full-screen app, game or presentation is showing: hide the orb and stop drawing.
     pub fn fullscreen_app_running() -> bool {
         unsafe {
@@ -257,6 +292,30 @@ mod tests {
         let (win, c) = place(left, 480, 400, 80, 24, Anchor::Free(-200, 1500));
         assert_eq!(c, Corner::BottomRight);
         assert_eq!(orb_centre(win, 80, c), (-200, 1500));
+    }
+
+    #[test]
+    fn the_card_sits_beside_the_orb_window_towards_the_middle() {
+        let (win, c) = place(WORK, 480, 400, 80, 24, Anchor::Corner(Corner::BottomRight));
+        let card = card_place(WORK, win, c, 440, 300, 12);
+        assert_eq!((card.right(), card.bottom()), (win.x - 12, win.bottom()));      // left of it, level with the orb
+        let (win, c) = place(WORK, 480, 400, 80, 24, Anchor::Corner(Corner::TopLeft));
+        let card = card_place(WORK, win, c, 440, 300, 12);
+        assert_eq!((card.x, card.y), (win.right() + 12, win.y));
+    }
+
+    #[test]
+    fn without_room_beside_it_the_card_goes_above_and_stays_on_screen() {
+        let narrow = Rect { x: 0, y: 0, w: 800, h: 1000 };
+        let (win, c) = place(narrow, 480, 400, 80, 24, Anchor::Corner(Corner::BottomRight));
+        let card = card_place(narrow, win, c, 440, 300, 12);
+        assert_eq!((card.right(), card.bottom()), (win.right(), win.y - 12));
+        let tall = card_place(WORK, win, c, 440, 5000, 12);                         // taller than the screen
+        assert!(tall.y >= WORK.y && tall.bottom() <= WORK.bottom());
+        let left = Rect { x: -2560, y: 0, w: 2560, h: 1600 };
+        let (win, c) = place(left, 480, 400, 80, 24, Anchor::Free(-200, 1500));
+        let card = card_place(left, win, c, 440, 300, 12);
+        assert!(card.x >= left.x && card.right() <= left.right() && card.right() <= win.x);
     }
 
     #[test]

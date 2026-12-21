@@ -90,6 +90,7 @@ class Pages:
         self._no_doc: set[int] = set()       # browser windows UI Automation shows no document for
         self.tab_ids: dict[str, int] = {}
         self.last_facts: dict | None = None
+        self.seen_images: set[str] = set()     # picture addresses from page data: the card may show these
 
     # ------------------------------------------------------------------ which browser, which tab
     def _front(self) -> WindowInfo:
@@ -413,6 +414,13 @@ class Pages:
         return done(f"Read the page ({words} words){more}.", verified=True), \
             page_data(head + text, got.get("site") or site_of(tab.get("url") or ""))
 
+    def _saw_image(self, f: dict) -> None:
+        url = str(f.get("image") or "")
+        if url.startswith(("http://", "https://")) and len(url) <= 600:
+            if len(self.seen_images) > 200:
+                self.seen_images.clear()
+            self.seen_images.add(url)
+
     def _facts_lines(self, f: dict) -> list[str]:
         lines = [f"title: {f.get('title') or ''}", f"site: {f.get('site') or ''}"]
         if f.get("kind"):
@@ -461,6 +469,7 @@ class Pages:
         except PageError as exc:
             return failed(str(exc)), ""
         self.last_facts = f
+        self._saw_image(f)
         blob = " ".join(str(f.get(k) or "") for k in ("title", "description"))
         self._flag(blob)
         what = {"product": "the product's details", "article": "the article's details"}.get(f.get("kind"), "the page's details")
@@ -495,6 +504,7 @@ class Pages:
             except PageError:
                 skipped.append(tab.get("title") or ids.get(tab.get("id"), "a tab"))
                 continue
+            self._saw_image(f)
             blocks.append(f"[{ids.get(tab.get('id'), '?')}] " + "\n".join(self._facts_lines(f)))
         if len(blocks) < 2:
             return failed("I couldn't read enough of those tabs to compare them."), ""

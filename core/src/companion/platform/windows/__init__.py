@@ -150,6 +150,9 @@ class WindowsPlatform:
     def capture_jpeg(self, rect: Rect) -> bytes:
         return system.capture_jpeg(rect)
 
+    def copy_text(self, text: str) -> bool:
+        return system.copy_text(text)
+
     def clipboard_text(self) -> str:
         return system.clipboard_text()
 

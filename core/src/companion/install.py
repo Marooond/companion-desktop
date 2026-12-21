@@ -38,8 +38,15 @@ class Places:
         return [self.start_menu / f"{APP_NAME}.lnk", self.desktop / f"{APP_NAME}.lnk"]
 
 
+def _com() -> None:
+    """COM on this thread. pythoncom only sets it up for the thread that first imports it."""
+    import pythoncom
+    pythoncom.CoInitialize()
+
+
 def default_places() -> Places:
     import win32com.client
+    _com()
     shell = win32com.client.Dispatch("WScript.Shell")
     local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
     return Places(app_dir=local / "Programs" / APP_NAME,
@@ -58,6 +65,7 @@ def _running_from(path: Path) -> bool:
 
 def _shortcut(link: Path, target: Path) -> None:
     import win32com.client
+    _com()
     link.parent.mkdir(parents=True, exist_ok=True)
     s = win32com.client.Dispatch("WScript.Shell").CreateShortcut(str(link))
     s.TargetPath = str(target)
