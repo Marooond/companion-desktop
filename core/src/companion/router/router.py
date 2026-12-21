@@ -830,6 +830,10 @@ class Router:
         if m:
             if PERSONAL.search(m["text"]):
                 return _handoff("personal details come from the vault")
+            pressed = AFTER_TYPED.split(m["text"], maxsplit=1)
+            if len(pressed) == 2 and re.match(r"(press|hit|tap)( the)? ", pressed[1]) and (
+                    parse_keys(re.sub(r"^(press|hit|tap)( the)? | (key|keys|button)$", "", pressed[1])) is not None):
+                return _handoff("more than one step")       # _sequence types the text, then presses the key
             return _act("input", action="type", text=m["text"])
         m = _fm(r"scroll (?P<dir>up|down|left|right)( (a (?P<size>bit|little|lot)|more|(?P<n>\w+)( times)?))?", t)
         if m:

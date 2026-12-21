@@ -637,3 +637,22 @@ def test_reply_mode_by_voice_runs_locally(router, said, mode):
 def test_texting_someone_is_still_a_message_for_claude(router, said):
     r = router.route(said)
     assert r.kind == "handoff" and r.reason == "sensitive request"
+
+
+@pytest.mark.parametrize("text,typed,keys", [
+    ("type hello world and press enter", "hello world", ["enter"]),
+    ("type Hello World then press enter", "Hello World", ["enter"]),
+    ("type git status and hit enter", "git status", ["enter"]),
+    ("type see you at 5 and press the tab key", "see you at 5", ["tab"]),
+    ("type hello and press control s", "hello", ["ctrl", "s"]),
+])
+def test_type_then_press(router, text, typed, keys):
+    s = steps_of(router, text)
+    assert [x[0] for x in s] == ["input", "input"]
+    assert s[0][1] == {"action": "type", "text": typed}
+    assert s[1][1]["keys"] == keys
+
+
+@pytest.mark.parametrize("text", ["type eggs and milk", "type stop and press on", "type salt and pepper then stir"])
+def test_typing_keeps_ands_that_are_not_key_presses(router, text):
+    check(router, text, "input", action="type", text=text[5:])
