@@ -1,5 +1,9 @@
 # Desktop assistant: instructions for Claude Code
 
+**Current work:** `docs/roadmap/director.md` (fast, token-free computer director). Where it conflicts with
+this file or SPEC.md, it wins. Commit after every small working step and push every commit; never
+force-push. Screen numbers: 1 is the main screen, then the others from the left.
+
 Read `SPEC.md` before writing any code. It is the source of truth for:
 - the hybrid architecture (local router first, Claude Haiku as fallback, Sonnet only on escalation): Parts A–B
 - the runtime system prompt the app sends to Claude: Part C (copy it verbatim into `prompts/system.md`)

@@ -18,7 +18,7 @@ Say these (press **Ctrl+Space** from any app) or type them (press **Alt+Shift+Sp
 | `play lofi on youtube`, `open youtube and play X` | Types your search into YouTube's search box, skips ads and Shorts, plays the first real video, and checks that it's playing. |
 | `play bohemian rhapsody on spotify` | The same in the Spotify app: types the search and presses play on the top result. |
 | `pause`, `next`, `volume 30`, `mute`, `a bit louder`, `turn it down to half` | Media and volume control. |
-| `move this to my other monitor`, `snap left`, `put it in the top right` | Moves and snaps windows to monitors, halves or quarters. |
+| `move this to my second monitor`, `move this to my other monitor`, `snap left`, `put it in the top right` | Moves and snaps windows to monitors, halves or quarters. |
 | `minimise this and put it on the left so I can see both` | Runs both steps on the same window. |
 | `press ctrl shift t`, `type hello`, `scroll down`, `copy`, `new tab`, `alt tab` | Keyboard and mouse input. |
 | `timer 10 minutes`, `remind me in 20 mins to take the pizza out` | Timers with a Windows notification. |
@@ -247,8 +247,9 @@ clock) has **Start with Windows** if you want it running from login, and **Quit*
 `uv run companion uninstall` removes the app, its shortcuts and the Start-with-Windows entry.
 Nothing needs admin rights, and everything goes in your own user folders.
 
-The app runs its core from this project folder, so keep the folder where it is (or install again
-after moving it). A standalone installer comes in a later phase.
+The app runs its core from this project folder, which `companion install` records beside the app. If
+you move the folder, run `uv sync` and `uv run companion install` in its new place; until then the
+orb says it can't find it. A standalone installer comes in a later phase.
 
 For development:
 
@@ -258,6 +259,8 @@ uv run companion devbox                 # the old test box: type, see how each c
 uv run companion route "open you too"   # show how a command is read; does nothing
 uv run companion run "volume 30"        # run one command
 uv run companion apps                   # the apps the router knows about
+uv run companion bench                  # time the voice pipeline; nothing on the PC is touched
+uv run companion bench C:\my-wavs       # the same with your own recordings (16-bit mono WAV)
 uv run pytest                           # core tests (no real windows are touched)
 cd shell; npm test                      # the orb page's and Settings' logic, the orb engine's shapes
 cd shell/src-tauri; cargo test          # window placement
