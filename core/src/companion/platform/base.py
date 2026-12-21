@@ -37,6 +37,21 @@ class Monitor:
     primary: bool
 
 
+def main_monitor(monitors: list[Monitor], saved: str | None = None) -> Monitor | None:
+    """The one picked in Settings if it's connected, else Windows' main display."""
+    return (next((m for m in monitors if saved and m.device == saved), None)
+            or next((m for m in monitors if m.primary), None)
+            or min(monitors, key=lambda m: (m.rect.left, m.rect.top), default=None))
+
+
+def number_monitors(monitors: list[Monitor], saved: str | None = None) -> list[Monitor]:
+    """Monitors in the order people count them: 1 is the main screen, then the others from the left.
+    So "my second monitor" is never the main one, whichever side it's on. Everything that shows or
+    reads a screen number uses this order (the shell's identify screen does the same sum)."""
+    main = main_monitor(monitors, saved)
+    return sorted(monitors, key=lambda m: (m is not main, m.rect.left, m.rect.top))
+
+
 @dataclass
 class WindowInfo:
     hwnd: int

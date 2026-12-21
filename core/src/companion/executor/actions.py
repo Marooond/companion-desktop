@@ -8,7 +8,7 @@ import time
 import urllib.parse
 from typing import Any, Callable
 
-from ..platform.base import Monitor, Rect, WindowInfo
+from ..platform.base import Monitor, Rect, WindowInfo, main_monitor, number_monitors
 from ..router.text import format_duration
 from ..settings import Settings
 from .outcome import FAILED, NEEDS_ATTENTION, REFUSED, Outcome, UndoStep, done, failed
@@ -49,11 +49,7 @@ def resolve_monitor(ref: str, monitors: list[Monitor], current: Monitor | None,
     if ref == "current":
         return current or ordered[0], ""
     if ref == "main":
-        dev = settings.get("monitors.main")
-        for m in monitors:
-            if dev and m.device == dev:
-                return m, ""
-        return next((m for m in monitors if m.primary), ordered[0]), ""
+        return main_monitor(monitors, settings.get("monitors.main")), ""
     if len(monitors) == 1:
         return None, "You only have one monitor connected."
     if ref == "left":
@@ -66,8 +62,9 @@ def resolve_monitor(ref: str, monitors: list[Monitor], current: Monitor | None,
         return None, f"You have {len(monitors)} monitors. Which one?"
     if ref.isdigit():
         i = int(ref) - 1
-        if 0 <= i < len(ordered):
-            return ordered[i], ""
+        numbered = number_monitors(monitors, settings.get("monitors.main"))
+        if 0 <= i < len(numbered):
+            return numbered[i], ""
         return None, f"You only have {len(monitors)} monitors."
     if ref.startswith("alias:"):
         dev = (settings.get("monitors.aliases") or {}).get(ref[6:])

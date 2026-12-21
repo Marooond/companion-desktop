@@ -22,7 +22,7 @@ The local executor runs your `plan` steps in order. Use exactly these names and 
 | `media.control` | `action`: `play`, `pause`, `next`, `previous`, `mute`, `unmute` | Media keys |
 | `media.volume` | `level` (0–100) or `change` (−100…100) | System volume |
 | `window.focus` | `app` | Brings that app's window to the front |
-| `window.move` | `monitor`: `main`, `left`, `right`, `other`, `current`, a number from the left, or a saved alias; `app`? | Moves to that monitor and maximises |
+| `window.move` | `monitor`: `main`, `left`, `right`, `other`, `current`, a number (1 is the main one, then the others from the left), or a saved alias; `app`? | Moves to that monitor and maximises |
 | `window.snap` | `position`: `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`; `app`? | Snaps on its current monitor |
 | `window.split` | none | The two most recent windows side by side |
 | `window.state` | `state`: `minimise`, `maximise`, `restore`; `app`? | |

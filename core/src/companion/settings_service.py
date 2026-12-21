@@ -134,7 +134,8 @@ class SettingsService:
             mons = self.c.platform.monitors()
         except Exception:
             return []
-        ordered = sorted(mons, key=lambda m: (m.rect.left, m.rect.top))
+        from .platform.base import number_monitors
+        ordered = number_monitors(mons, self.c.settings.get("monitors.main"))
         return [{"number": i + 1, "device": m.device, "primary": m.primary,
                  "x": m.rect.left, "y": m.rect.top, "w": m.rect.right - m.rect.left, "h": m.rect.bottom - m.rect.top}
                 for i, m in enumerate(ordered)]

@@ -262,3 +262,39 @@ def test_a_part_not_understood_runs_nothing_and_says_which(ex, router, plat):
     out = run(ex, router, "open spotify, make me a sandwich and snap it left")
     assert out.status == "needs_claude" and "make me a sandwich" in out.message
     assert plat.calls == []
+
+
+# -- screen numbers: 1 is the main screen, then the others from the left
+def test_second_monitor_is_the_one_that_is_not_main(ex, router, plat):
+    win = plat.active_window()
+    run(ex, router, "move this to my second monitor")
+    assert plat.where[win.hwnd] == LEFT
+    run(ex, router, "move this to monitor 1")
+    assert plat.where[win.hwnd] == MAIN
+
+
+def test_second_monitor_follows_the_main_one_picked_in_settings(ex, router, plat, settings):
+    settings.update({"monitors.main": LEFT.device}, source="settings_ui")
+    win = plat.active_window()
+    run(ex, router, "move this to the second screen")
+    assert plat.where[win.hwnd] == MAIN
+
+
+def test_left_and_right_still_mean_left_and_right(ex, router, plat):
+    win = plat.active_window()
+    run(ex, router, "move this to the left monitor")
+    assert plat.where[win.hwnd] == LEFT
+    run(ex, router, "move this to the right monitor")
+    assert plat.where[win.hwnd] == MAIN
+
+
+def test_a_main_monitor_that_is_unplugged_falls_back_to_windows(settings):
+    from companion.platform.base import main_monitor, number_monitors
+    assert main_monitor([LEFT, MAIN], "gone") == MAIN
+    assert number_monitors([LEFT, MAIN], "gone") == [MAIN, LEFT]
+    assert main_monitor([]) is None
+
+
+def test_open_on_my_second_monitor(ex, router, plat):
+    out = run(ex, router, "open spotify on my second monitor")
+    assert out.ok and plat.where[plat.active_window().hwnd] == LEFT

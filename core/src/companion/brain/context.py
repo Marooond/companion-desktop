@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable
 
+from ..platform.base import number_monitors
 from ..executor.action_log import redact
 
 MAX_WINDOWS = 12
@@ -38,7 +39,7 @@ def describe_window(w) -> str:
 
 def monitors_block(platform, settings) -> list[str]:
     mons = _safe(platform.monitors, []) or []
-    ordered = sorted(mons, key=lambda m: (m.rect.left, m.rect.top))
+    ordered = number_monitors(mons, settings.get("monitors.main"))
     aliases = {dev: name for name, dev in (settings.get("monitors.aliases") or {}).items()}
     main = settings.get("monitors.main")
     cursor = _safe(platform.cursor_monitor)

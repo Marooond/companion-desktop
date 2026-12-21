@@ -76,6 +76,12 @@ fn refresh_visibility(app: &AppHandle) {
 fn core_send(window: WebviewWindow, mut msg: Value, shell: State<Shell>) -> Result<(), String> {
     let Some(obj) = msg.as_object_mut() else { return Err("expected an object".into()) };
     obj.insert("from".into(), Value::String(window.label().to_string()));
+    if obj.get("cmd").and_then(|c| c.as_str()) == Some("sync") {
+        if let Some(text) = shell.core.failure() {
+            // it failed before this page was listening: say so now, rather than show a dead orb
+            let _ = window.emit("core", json!({"ev": "core_failed", "text": text}));
+        }
+    }
     shell.core.send(&msg)
 }
 
@@ -339,12 +345,21 @@ async fn settings_open(app: AppHandle, wizard: Option<bool>) -> Result<(), Strin
     open_settings(&app, wizard.unwrap_or(false))
 }
 
-/// Show each screen's number (as the assistant counts them: left to right) for a few seconds.
+/// Show each screen's number (as the assistant counts them: the main one, then the others from the
+/// left) for a few seconds. `main` is the device picked in Settings, e.g. \\.\DISPLAY1.
 #[tauri::command]
-async fn monitors_identify(app: AppHandle) -> Result<usize, String> {
+async fn monitors_identify(app: AppHandle, main: Option<String>) -> Result<usize, String> {
     let w = app.get_webview_window("settings").or_else(|| orb_window(&app)).ok_or("no window")?;
     let mut monitors = w.available_monitors().map_err(|e| e.to_string())?;
-    monitors.sort_by_key(|m| (m.position().x, m.position().y));
+    let primary = w.primary_monitor().ok().flatten().map(|pm| *pm.position());
+    let picked = main.filter(|d| monitors.iter().any(|m| m.name() == Some(d)));
+    monitors.sort_by_key(|m| {
+        let is_main = match &picked {
+            Some(d) => m.name() == Some(d),
+            None => primary == Some(*m.position()),
+        };
+        (!is_main, m.position().x, m.position().y)
+    });
     let mut labels = Vec::new();
     for (i, m) in monitors.iter().enumerate() {
         let label = format!("ident-{}", i + 1);
@@ -354,8 +369,7 @@ async fn monitors_identify(app: AppHandle) -> Result<usize, String> {
         let scale = m.scale_factor();
         let side = (240.0 * scale).round() as i32;
         let (p, s) = (m.position(), m.size());
-        let url = format!("identify.html?n={}&primary={}", i + 1, w.primary_monitor().ok().flatten()
-            .is_some_and(|pm| pm.position() == m.position()));
+        let url = format!("identify.html?n={}&primary={}", i + 1, primary == Some(*m.position()));
         let win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
             .title("Screen number")
             .decorations(false)

@@ -804,7 +804,7 @@
     var nameOf = function (dev) { return Object.keys(aliases).find(function (n) { return aliases[n] === dev; }) || ''; };
     var mainDev = val('monitors.main') || (mons.find(function (x) { return x.primary; }) || {}).device;
     var identify = h('button', { class: 'btn', type: 'button', text: 'Show numbers on my screens' });
-    identify.onclick = function () { invoke('monitors_identify').catch(function (err) { toast(String(err), true); }); };
+    identify.onclick = function () { invoke('monitors_identify', { main: val('monitors.main') || mainDev || null }).catch(function (err) { toast(String(err), true); }); };
     var screens = h('div', { class: 'screens' });
     mons.forEach(function (mon) {
       var input = h('input', { type: 'text', value: nameOf(mon.device), placeholder: mon.primary ? 'e.g. laptop' : 'e.g. big screen', maxlength: 30, style: 'width:100%' });
@@ -821,7 +821,7 @@
     });
     append(page, card('Your screens',
       h('div', { class: 'row stack' }, h('div', { class: 'ctl' }, identify), screens),
-      note(mons.length > 1 ? 'Name them to say things like “move this to the <b>big screen</b>”. Numbers count from the left.'
+      note(mons.length > 1 ? 'Name them to say things like “move this to the <b>big screen</b>”. 1 is your main screen, then the others from the left.'
                            : 'One screen connected. Plug in another and it shows up here.')));
   };
 
